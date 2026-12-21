@@ -224,7 +224,9 @@ ls data/public-cards/compliance/audit_evidence/
 | `./data/cards/` | `sync` 自动重建 | 与 `kb.sqlite` 一致（全部 `active` 卡片） | ❌ 不含 | 本机 Claude Code / 私有 Agent 做 Agentic Search |
 | `./data/public-cards/` | `publish` 自动重建 | 与 `public-kb.sqlite` 一致（仅公开卡片） | ❌ 不含 | 公开 Agentic Search（`rg` / `glob` / `Read`） |
 
-> **关键原则**：`kb.sqlite` 是本地增量加工的“工作库”；`public-kb.sqlite` 是每次 `publish` 从 `kb.sqlite` 筛选脱敏后**原子新生成**的“发布快照”。公网服务只碰 `public-kb.sqlite`，永远不接触 `kb.sqlite` 和 `kb/Private/`。
+> **关键原则**：
+> - `kb.sqlite` 是本地增量加工的“工作库”；`public-kb.sqlite` 是每次 `publish` 从 `kb.sqlite` 筛选脱敏后**原子新生成**的“发布快照”。公网服务只碰 `public-kb.sqlite`，永远不接触 `kb.sqlite` 和 `kb/Private/`；
+> - **互斥防重复**：同一篇笔记在 `kb/` 下只放 `kb/Public/` 或 `kb/Private/` 其中一边（不要两边同时保留）；把 `kb/Private/` 洗出来的卡片拷进 `kb/Public/` 后，应移走或删除 `kb/Private/` 中对应的原稿，否则下次 `sync` 会导致本机 `kb.sqlite` 产生双份重复卡片。
 
 ### 5.2 后续 4 种常见更新场景怎么操作？
 

@@ -77,6 +77,7 @@ cp data/cards/redteam/privesc/<某张卡片>.md kb/Public/redteam/rbash-ed-escap
 ```
 
 **提交前人工复核清单（30 秒必查）**：
+- [ ] **移走 `kb/Private/` 中对应的原稿（防重复）**：同一篇笔记在 `kb/` 下只留 `Public/` 或 `Private/` 其中一边；确认卡片已复制到 `kb/Public/` 后，请删掉或移出 `kb/Private/` 中的原稿（原始备份保留在你的 Obsidian 即可），避免本机 `kb.sqlite` 与 `data/cards/` 出现双份重复；
 - [ ] **清理自动生成的私有溯源字段**：删除卡片顶部 Frontmatter 中的 `id`、`visibility`、`source` 这 3 行（避免暴露你本地 `Private/` 原文件名），保留或简化为 `seckb_domain: redteam`（或 `blueteam` / `compliance`）即可；
 - [ ] **隐私零泄露**：确认正文与命令中没有任何真实客户域名、内网资产信息、真实密码、私钥或 API Token；
 - [ ] **版权合规**：确认不是直接复制付费教材、商业课程或闭源标准的原文，而是你自己的技术总结或合规操作清单；
