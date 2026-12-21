@@ -601,3 +601,42 @@ test("writeCardsTree: <domain>/<phase>/*.md + INDEX.md, public-only isolation, o
   db.close();
   rmSync(join(cfg.vaultDir, ".."), { recursive: true, force: true });
 });
+
+// ---- round trip: a data/cards/*.md copied into kb/Public/ must re-index as exactly 1 intact card ----
+test("writeCardsTree round trip: exported card copied into Public/redteam re-syncs as exactly 1 card", async () => {
+  const root = mkdtempSync(join(tmpdir(), "seckb-rt-"));
+  const mk = (n: string): Config => ({ ...config, vaultDir: join(root, n, "kb"), dataDir: join(root, n, "data"),
+    publish: { publicDbPath: join(root, n, "pub.sqlite"), publicCardsDir: join(root, n, "public-cards") } });
+  const a = mk("a");
+  mkdirSync(join(a.vaultDir, "Private/redteam"), { recursive: true });
+  writeFileSync(join(a.vaultDir, "Private/redteam/raw note.md"), [
+    "# rbash escape via ed then docker group privesc",
+    "The low-priv user lands in rbash without vi; ed is allowed, so spawn a shell from ed, then abuse docker group membership to mount the host root.",
+    "```bash", "ed", "docker run -v /:/mnt --rm -it alpine chroot /mnt sh", "```", "#privesc/linux #privesc/docker",
+  ].join("\n"));
+  const dbA = openDb(":memory:", a);
+  await syncVault(dbA, a, { embedder: stub, mode: "heuristic" }); // writes <dataDir>/cards
+  const [orig] = (dbA.query("SELECT body_json FROM cards").all() as { body_json: string }[]).map((r) => JSON.parse(r.body_json));
+  dbA.close();
+  expect(orig.triggers.length).toBeGreaterThan(0); // exported file will carry both the Triggers and Commands blocks
+  expect(orig.commands.length).toBeGreaterThan(0);
+  const file = [...new Bun.Glob("**/*.md").scanSync({ cwd: join(a.dataDir, "cards") })].find((f) => f !== "INDEX.md")!;
+  const md = readFileSync(join(a.dataDir, "cards", file), "utf8");
+  expect(md.split("\n").filter((l) => /^#{1,6}\s/.test(l))).toEqual([`# ${orig.title}`]); // a single heading: nothing for sectionize() to split
+
+  const b = mk("b");
+  mkdirSync(join(b.vaultDir, "Public/redteam"), { recursive: true });
+  writeFileSync(join(b.vaultDir, "Public/redteam/rbash-ed-escape.md"), md);
+  const dbB = openDb(":memory:", b);
+  await syncVault(dbB, b, { embedder: stub, mode: "heuristic" });
+  const cards = (dbB.query("SELECT body_json FROM cards").all() as { body_json: string }[]).map((r) => JSON.parse(r.body_json));
+  expect(cards.length).toBe(1);
+  const [c] = cards;
+  expect(c.title).toBe(orig.title);
+  expect(["Triggers", "Commands"]).not.toContain(c.title);
+  expect(c.summary.startsWith(orig.summary)).toBe(true);
+  expect(c.commands).toEqual(orig.commands);
+  expect([c.domain, c.visibility]).toEqual(["redteam", "public"]);
+  dbB.close();
+  rmSync(root, { recursive: true, force: true });
+});

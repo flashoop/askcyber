@@ -212,7 +212,7 @@ tags: ${JSON.stringify(c.tags)}
 # ${c.title}
 
 ${c.summary}
-${c.triggers.length ? `\n## Triggers\n${c.triggers.map((t) => `- ${t}`).join("\n")}\n` : ""}${c.commands.length ? `\n## Commands\n\`\`\`bash\n${c.commands.join("\n")}\n\`\`\`\n` : ""}`);
+${c.triggers.length ? `\n**Triggers**\n${c.triggers.map((t) => `- ${t}`).join("\n")}\n` : ""}${c.commands.length ? `\n**Commands**\n\`\`\`bash\n${c.commands.join("\n")}\n\`\`\`\n` : ""}`);
     index.push(`| ${r.domain} | ${c.phase} | [${cell(c.title)}](${rel}) | ${cell(c.docPath)} |`);
   }
   mkdirSync(outDir, { recursive: true });
