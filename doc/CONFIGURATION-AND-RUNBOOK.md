@@ -211,16 +211,33 @@ ls data/public-cards/compliance/audit_evidence/
 
 ---
 
-## 五、日常修改笔记后的增量更新
+## 五、两个数据库的分工与日常更新指南
 
-**唯一真相源原则**：发现某篇素材有误或需要补充步骤时，**直接修改 `kb/` 下的原始 `.md` 文件**（可用 Obsidian 直接打开 `kb/` 作为仓库）：
-1. 公开笔记（`kb/Public/**`）：提交 Pull Request 到 `main`。CI（`.github/workflows/pr-check.yml`）会运行 `bun install`、`bun test`、`bun run typecheck`、`bun run src/cli.ts audit`，并扫描 `kb/Public/**/*.md` 中的 `-----BEGIN ... PRIVATE KEY-----`、`AKIA…`、`sk-…`，命中即失败；合并后 VPS 的 5 分钟 Cron 自动 `sync && publish`（见 6.4）。
-2. 私有笔记（`kb/Private/**`，不入 Git）：在本机直接执行：
-   ```bash
-   cd ~/askcyber
-   bun run src/cli.ts sync       # 仅重跑改动的 1 篇（约 2~5 秒）
-   bun run src/cli.ts publish    # 更新公网只读库（只导出 kb/Public 下的文档，kb/Private 永不导出）
-   ```
+### 5.1 `./data/kb.sqlite` 与 `./data/public-kb.sqlite` 的区别
+
+`./data/` 下存在**两套成对的产物**（主库 vs. 公网只读库），分工完全隔离：
+
+| 文件 / 目录 | 生成命令 | 包含范围 | 是否含 `rawExcerpt` 原文 | 使用者 |
+| :--- | :--- | :--- | :--- | :--- |
+| **`./data/kb.sqlite`**（全量主库） | `bun run src/cli.ts sync` | `kb/Public/` + `kb/Private/` + `draft`/`skipped` 审计记录 | ✅ 保留（脱敏后原文片段） | 本机管理、`eval` 评测、本地 `serve`（不设 `READONLY=1`） |
+| **`./data/public-kb.sqlite`**（公网只读库） | `bun run src/cli.ts publish` | **仅 `status='active'` 且 `visibility='public'`**（`kb/Private/` 绝不进入） | ❌ 彻底清空 | 线上公网 `READONLY=1 serve`（只读句柄打开，自动热切） |
+| `./data/cards/` | `sync` 自动重建 | 与 `kb.sqlite` 一致（全部 `active` 卡片） | ❌ 不含 | 本机 Claude Code / 私有 Agent 做 Agentic Search |
+| `./data/public-cards/` | `publish` 自动重建 | 与 `public-kb.sqlite` 一致（仅公开卡片） | ❌ 不含 | 公开 Agentic Search（`rg` / `glob` / `Read`） |
+
+> **关键原则**：`kb.sqlite` 是本地增量加工的“工作库”；`public-kb.sqlite` 是每次 `publish` 从 `kb.sqlite` 筛选脱敏后**原子新生成**的“发布快照”。公网服务只碰 `public-kb.sqlite`，永远不接触 `kb.sqlite` 和 `kb/Private/`。
+
+### 5.2 后续 4 种常见更新场景怎么操作？
+
+**唯一真相源原则**：发现某篇素材有误或需要补充步骤时，**直接修改 `kb/` 下的原始 `.md` 文件**（不要手动去改 SQLite）：
+
+| 场景 | 执行步骤 | 发生了什么 |
+| :--- | :--- | :--- |
+| **1. 修改或新增公开笔记（`kb/Public/**`）** | 本地改 `.md` → 提 PR 合入 `main`（或本机直接执行 `bun run src/cli.ts sync && bun run src/cli.ts publish`） | `sync` 仅增量重跑改动的 `.md`（2~5 秒）更新 `kb.sqlite`；`publish` 原子重建 `public-kb.sqlite` 与 `public-cards/`；线上 `READONLY=1 serve` **5 秒内自动热重载，无需重启**。 |
+| **2. 修改或新增个人私有笔记（`kb/Private/**`）** | 本机执行 `bun run src/cli.ts sync` | 仅更新本机 `kb.sqlite` 与 `./data/cards/`，无需跑 `publish`，绝不进 Git、绝不曝光到公网。 |
+| **3. 升级蒸馏 Prompt / 更换 Embedding 模型 / 调整清洗规则** | 执行 `bun run src/cli.ts sync --full && bun run src/cli.ts publish` | 强制全量重算所有卡片与向量写入 `kb.sqlite`，再原子导出全新 `public-kb.sqlite`。 |
+| **4. 仅需要把已有 `kb.sqlite` 重新导出公网库（不重跑蒸馏/向量）** | 直接执行 `bun run src/cli.ts publish` | `$0` 费用、0.1 秒从现有 `kb.sqlite` 重新生成 `public-kb.sqlite` 与 `public-cards/`。 |
+
+> **PR 自动化流程**：向 `kb/Public/**` 提交 Pull Request 后，CI（`.github/workflows/pr-check.yml`）会自动跑 `bun test`、`typecheck`、`audit` 与私钥/Token 扫描；合并到 `main` 后，VPS 的 5 分钟 Cron 自动拉取并执行 `sync && publish`（见 6.4）。把原始杂乱笔记一键洗成公开卡片的贡献流程另见 [CONTRIBUTE-FROM-RAW-NOTES.md](./CONTRIBUTE-FROM-RAW-NOTES.md)。
 
 ---
 
