@@ -58,10 +58,15 @@ bun run typecheck     # TypeScript 类型检查
 }
 ```
 
+> **重要路径约定（当前所有公开文档放在 `/home/ubuntu/RAG/Public`）**：
+> - `vaultDir` 必须填父目录 **`/home/ubuntu/RAG`**，配合 `publicSubdirs: ["Public"]`，这样 `/home/ubuntu/RAG/Public/` 下的所有 `.md` 才会自动识别为 `visibility: "public"` 并在 `publish` 时导出到公网只读库；
+> - **切勿**把 `vaultDir` 直接写成 `/home/ubuntu/RAG/Public`，否则相对路径不含 `Public/` 前缀，所有文档会被当成 `personal` 导致导出 0 条；
+> - Linux 路径严格区分大小写，注意保持磁盘目录名为大写的 `/home/ubuntu/RAG/Public`（与 [seckb.config.json](../seckb.config.json) 中的 `vaultDir` 完全一致）。
+
 ### 字段逐项解释
 | 字段 | 说明 |
 | :--- | :--- |
-| `vaultDir` | Obsidian 仓库或 Markdown 根目录路径。**全程只读访问**，程序不会往该目录写入任何文件。 |
+| `vaultDir` | Obsidian 仓库根目录（当前为 `/home/ubuntu/RAG`，公开文档放于其下的 `Public/` 子目录）。**全程只读访问**，程序不会往该目录写入任何文件。 |
 | `dataDir` | 所有输出物存放目录（默认 `./data`），包含 `kb.sqlite`、`public-kb.sqlite`、`distilled/*.json`、`quality-report.json`。 |
 | `textbookSubdirs` | 教材类子目录（如 `["Books"]`），其下文档自动走 `H2/H3` 面包屑切分，不调用 LLM 改写。 |
 | `publicSubdirs` | 允许公网只读发布的子目录（如 `["Public"]`）。未命中该目录且无 Frontmatter 显式声明的文档，默认均为 `personal`（绝不导出到公网库）。 |
@@ -175,7 +180,7 @@ bun run src/cli.ts serve
    # 如果用 Git 同步，先拉取：
    # git -C /home/ubuntu/RAG pull --ff-only
    bun run src/cli.ts sync       # 仅重跑改动的 1 篇（约 2~5 秒）
-   bun run src/cli.ts publish    # 仅在需要更新公网只读库时执行
+   bun run src/cli.ts publish    # 更新公网只读库（自动导出 /home/ubuntu/RAG/Public 下的文档）
    ```
 
 ---
@@ -192,7 +197,7 @@ Mac Obsidian --(Obsidian Git 私有库 / Syncthing)--> Ubuntu VPS vaultDir (只�
 ```
 
 ### 6.1 首次导出公网只读库
-确保至少有部分笔记放在 `publicSubdirs`（如 `Public/`）或带有 `seckb_visibility: public` Frontmatter，然后执行：
+确认文档已放在 `/home/ubuntu/RAG/Public/`（且 [seckb.config.json](../seckb.config.json) 中 `vaultDir` 为 `/home/ubuntu/RAG`、`publicSubdirs` 包含 `"Public"`），然后执行：
 ```bash
 cd ~/askcyber
 bun run src/cli.ts sync
@@ -259,7 +264,7 @@ sudo systemctl reload caddy
 | 现象 | 原因与处理方式 |
 | :--- | :--- |
 | 启动 `READONLY=1 serve` 报错打不开数据库 | 尚未生成 `./data/public-kb.sqlite`，先运行 `bun run src/cli.ts sync && bun run src/cli.ts publish`。 |
-| `publish` 后显示 `0 public docs / 0 cards` | 默认所有文档为 `visibility: personal`；请把允许公开的笔记放入 `publicSubdirs`（默认 `Public/`）或在 Frontmatter 添加 `seckb_visibility: public` 后重新 `sync` + `publish`。 |
+| `publish` 后显示 `0 public docs / 0 cards` | 检查是否误把 `vaultDir` 写成了 `/home/ubuntu/RAG/Public`（应为 `/home/ubuntu/RAG` 配合 `publicSubdirs: ["Public"]`），并确认 Linux 路径大小写（`RAG` vs `rag`）完全一致。 |
 | 日志出现 `SECKB_EMBED_API_KEY not set` | 未加载到 Embedding Key，检查 `.env` 或 shell 环境变量是否已导出。 |
 | 更换了 Embedding 模型后检索分数异常 | 不同模型的向量空间不兼容，更换 `embedding.model` 后必须执行一次 `bun run src/cli.ts sync --full` 重算全库向量。 |
 | `POST /api/search` 返回 `429` | 触发公网只读模式每 IP 20 req/min 限流；确认 Caddy 已透传 `X-Forwarded-For` 头（Caddy 默认自动透传）。 |
