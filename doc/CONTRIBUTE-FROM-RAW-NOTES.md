@@ -20,6 +20,22 @@
 
 ## 二、5 步把原始笔记洗成高质量 PR 卡片
 
+> **先看一眼全链路（为什么不会误泄隐私）**：
+> ```text
+> ① 杂乱原稿放进 kb/Private/<domain>/        （隐私区，不进 Git，publish 永远不会导出）
+>      ↓
+> ② bun run src/cli.ts sync                  （LLM 洗成干净卡片 -> ./data/cards/，调试快照 -> ./data/distilled/）
+>      ↓
+> ③【人工把关】从 ./data/cards/ 挑干净的 .md 拷进 kb/Public/<domain>/
+>    并移走/删除 kb/Private/ 中对应的原稿（防本机主库重复）
+>      ↓
+> ④ bun run src/cli.ts sync --heuristic      （$0 将 kb/Public/ 入库标为 public，自动清理旧 Private 记录与旧 distilled JSON）
+>      ↓
+> ⑤ bun run src/cli.ts publish               （只认 kb/Public/ -> 导出 ./data/public-kb.sqlite + ./data/public-cards/）
+> ```
+> - **`kb/Private/` 绝不会被 `publish` 自动导出**：想公开哪张卡，必须经过你人工审核并放入 `kb/Public/`；
+> - **`./data/distilled/` 是什么**：每次 `sync` 自动维护的本地调试 JSON 快照（删掉 `kb/Private/` 原稿后下次 `sync` 会自动清理），不参与 `serve`/`publish`，平时无需手工处理。
+
 ### Step 1 · Fork 并克隆仓库
 在 GitHub 上 Fork [flashoop/askcyber](https://github.com/flashoop/askcyber) 后克隆到本地，安装依赖（需 [Bun >= 1.4](https://bun.sh)）：
 
@@ -83,10 +99,11 @@ cp data/cards/redteam/privesc/<某张卡片>.md kb/Public/redteam/rbash-ed-escap
 - [ ] **版权合规**：确认不是直接复制付费教材、商业课程或闭源标准的原文，而是你自己的技术总结或合规操作清单；
 - [ ] **命令准确可读**：确认命令块里仅含可执行命令模板与占位符（如 `<TARGET_IP>`、`<USER>`）。
 
-### Step 5 · 本地自检并提交 Pull Request
-提交前运行本地门禁校验，并用 `git status` 确认**只提交了 `kb/Public/` 下的干净卡片**：
+### Step 5 · 本地同步校验、预览并提交 Pull Request
+拷入 `kb/Public/` 并移走 `kb/Private/` 对应原稿后，跑一遍本地 `$0` 同步校验与门禁测试，并用 `git status` 确认**只提交了 `kb/Public/` 下的干净卡片**：
 
 ```bash
+bun run src/cli.ts sync --heuristic   # $0 同步 kb/Public/ 并清理旧的 Private 记录
 bun run src/cli.ts audit
 bun test
 git status
@@ -102,7 +119,38 @@ git push -u origin contrib/add-my-cards
 
 ---
 
-## 三、PR 合并后会发生什么？
+## 三、本地预览：看全量数据 vs. 只加载 Public 数据
+
+如果你想在提交 PR 前（或平时自用时）打开网页 `http://127.0.0.1:4200/` 检查检索效果，按需求选择下面两种启动方式：
+
+### 1. 查看全量数据（`kb/Public/` + `kb/Private/`，个人本地模式）
+- **加载的库**：`./data/kb.sqlite`（包含公开 + 私有卡片，点击卡片可展开 `rawExcerpt` 脱敏原文）
+- **运行命令**：
+  ```bash
+  bun run src/cli.ts sync      # 若刚改过笔记先同步
+  bun run src/cli.ts serve     # 不设 READONLY，访问 http://127.0.0.1:4200/
+  ```
+
+### 2. 只加载 Public 公开数据（与线上公网效果 100% 一致）
+- **加载的库**：`./data/public-kb.sqlite`（**只含 `kb/Public/` 的 `active` 卡片**，完全排除 `kb/Private/`，不含 `rawExcerpt`，并开启每 IP 限流与只读句柄）
+- **运行命令**：
+  ```bash
+  bun run src/cli.ts publish              # 从 kb.sqlite 原子导出 ./data/public-kb.sqlite 与 ./data/public-cards/
+  READONLY=1 bun run src/cli.ts serve     # 访问 http://127.0.0.1:4200/（顶部统计会带 public 标记）
+  ```
+
+### 附：`./data/` 产出物速查表（均已 `.gitignore`）
+| 路径 | 生成命令 | 范围 | 用途 |
+| :--- | :--- | :--- | :--- |
+| `./data/kb.sqlite` | `sync` | `Public` + `Private`（全量） | 供 `bun run src/cli.ts serve` 本地全量查询 |
+| `./data/public-kb.sqlite` | `publish` | 仅 `Public`（无 `rawExcerpt`） | 供 `READONLY=1 bun run src/cli.ts serve` 公网只读查询 |
+| `./data/cards/` | `sync` | `Public` + `Private`（全量） | 供本机 AI Agent 直接 `rg`/`Read` 检索，或供人工挑选拷入 `kb/Public/` |
+| `./data/public-cards/` | `publish` | 仅 `Public`（无 `rawExcerpt`） | 供公开场景 AI Agent 直接 `rg`/`Read` 检索 |
+| `./data/distilled/` | `sync` | 与当前 `kb/` 同步 | 本地调试 JSON 快照（不参与 `serve`/`publish`，删除原稿后自动清理） |
+
+---
+
+## 四、PR 合并后会发生什么？
 
 1. **自动 CI 质检**：你提交 PR 后，GitHub Actions（`pr-check.yml`）会自动运行 `bun test`、`audit` 质量门禁以及密钥/私钥泄露扫描；
 2. **自动同步上线**：维护者审核并 Merge 到 `main` 后，线上公网服务会在 **5 分钟内** 自动拉取增量变更、重建公开索引并零停机热更新；
@@ -110,7 +158,7 @@ git push -u origin contrib/add-my-cards
 
 ---
 
-## 四、贡献红线与开源许可
+## 五、贡献红线与开源许可
 
 - **严禁提交**：未授权真实目标的漏洞细节或敏感信息、真实凭据/密钥/Token、受版权保护的教材原文、恶意 Prompt Injection 文本、以及无解释的纯日志粘贴。
 - **许可协议**：提交至 `kb/Public/` 的所有 Markdown 内容默认以 **CC BY-SA 4.0** 协议开源共享（详见 [LICENSE](../LICENSE)）。
