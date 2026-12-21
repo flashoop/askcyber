@@ -1,0 +1,28 @@
+{
+  "vaultDir": "/home/ubuntu/RAG",
+  "dataDir": "./data",
+  "textbookSubdirs": ["Books"],
+  "publicSubdirs": ["Public"],
+  "ignoreDirs": [".obsidian", ".trash", ".git", "Templates", "Attachments", "Daily"],
+  "embedding": {
+    "baseUrl": "https://api.siliconflow.cn/v1",
+    "model": "BAAI/bge-m3",
+    "dimensions": 1024
+  },
+  "llm": {
+    "baseUrl": "https://api.deepseek.com/v1",
+    "model": "deepseek-chat"
+  },
+  "publish": {
+    "publicDbPath": "./data/public-kb.sqlite"
+  },
+  "tagAliases": {
+    "linux_priv_escaltion": "privesc/linux",
+    "foothold/smtp-usre-enum": "foothold/smtp-user-enum",
+    "foothold/command_injecti": "foothold/command-injection",
+    "LFI/directory_travesal": "vuln/path-traversal",
+    "esay_wp_smtp": "vuln/easy-wp-smtp",
+    "postgre": "service/postgresql",
+    "cren": "credentials"
+  }
+}

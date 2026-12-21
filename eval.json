@@ -1,0 +1,23 @@
+{
+  "queries": [
+    { "q": "nmap found 113 ident and port 10000 how to enumerate usernames  113端口 ident 枚举用户名", "expect": "Peppo" },
+    { "q": "Responsive FileManager 9.13.4 directory traversal read config file  目录遍历读配置", "expect": "Apex" },
+    { "q": "MySQL INTO OUTFILE write file combined with UDF privilege escalation  UDF提权", "expect": "Banzai" },
+    { "q": "FreeSWITCH 8021 event_socket password execute command Cassandra", "expect": "Clue" },
+    { "q": "Java .ser serialized ysoserial deserialization then sudoedit symlink privesc", "expect": "Cassios" },
+    { "q": "PostgreSQL default credentials COPY FROM PROGRAM reverse shell RCE", "expect": "Nibbles" },
+    { "q": "SMTP user enumeration and POP3 read mail to find credentials  邮件枚举", "expect": "Postfish" },
+    { "q": "rsync anonymous module upload and fail2ban action privilege escalation to root", "expect": "Fail" },
+    { "q": "gitea git service foothold then run-parts PATH hijack privesc", "expect": "Roquefort" },
+    { "q": "WordPress plugin LFI local file inclusion read wp-config  WordPress LFI", "expect": "Maria" },
+    { "q": "dosbox mount write to root crontab privilege escalation", "expect": "Nukem" },
+    { "q": "apache 2fa bypass and arj archive symlink extraction privesc", "expect": "G00g" },
+    { "q": "writable .bashrc profile hijack lateral movement to another user", "expect": "Nappa" },
+    { "q": "leaked git private ssh key clone repo login over ssh", "expect": "Hunit" },
+    { "q": "socat tty upgrade and port forwarding reverse shell stabilize", "expect": "Hetemit" }
+  ],
+  "quality": {
+    "skipped": ["Meathead"],
+    "draft": ["Chatty", "Bunyip need check answer"]
+  }
+}

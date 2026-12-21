@@ -1,0 +1,97 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>SecKB — tactic search</title>
+<style>
+  :root { --bg:#0d1117; --panel:#161b22; --border:#30363d; --fg:#e6edf3; --mut:#8b949e; --acc:#2f81f7; --ok:#3fb950; }
+  * { box-sizing:border-box; }
+  body { margin:0; background:var(--bg); color:var(--fg); font:15px/1.5 ui-monospace,SFMono-Regular,Menlo,monospace; }
+  header { padding:20px 24px; border-bottom:1px solid var(--border); position:sticky; top:0; background:var(--bg); z-index:2; }
+  h1 { margin:0 0 4px; font-size:18px; letter-spacing:.5px; }
+  #stats { color:var(--mut); font-size:12px; }
+  main { max-width:900px; margin:0 auto; padding:20px 24px 60px; }
+  #q { width:100%; padding:12px 14px; font:inherit; background:var(--panel); border:1px solid var(--border); border-radius:8px; color:var(--fg); }
+  #q:focus { outline:none; border-color:var(--acc); }
+  #pills { display:flex; flex-wrap:wrap; gap:6px; margin:12px 0; }
+  .pill { padding:4px 10px; border:1px solid var(--border); border-radius:999px; font-size:12px; color:var(--mut); cursor:pointer; background:none; }
+  .pill.on { background:var(--acc); border-color:var(--acc); color:#fff; }
+  .card { background:var(--panel); border:1px solid var(--border); border-radius:8px; padding:14px 16px; margin:10px 0; }
+  .card h3 { margin:0; font-size:15px; cursor:pointer; }
+  .meta { color:var(--mut); font-size:12px; margin:4px 0 8px; display:flex; gap:10px; flex-wrap:wrap; }
+  .tag { color:var(--acc); }
+  .sum { font-family:system-ui,sans-serif; font-size:14px; color:#c9d1d9; }
+  pre { background:#010409; border:1px solid var(--border); border-radius:6px; padding:8px 10px; margin:6px 0; overflow-x:auto; position:relative; }
+  pre button { position:absolute; top:6px; right:6px; font-size:11px; background:var(--border); color:var(--fg); border:none; border-radius:4px; padding:2px 6px; cursor:pointer; }
+  .det { margin-top:10px; border-top:1px dashed var(--border); padding-top:10px; display:none; }
+  .empty { color:var(--mut); text-align:center; padding:40px; }
+  .ph { color:var(--ok); }
+</style>
+</head>
+<body>
+<header>
+  <h1>⚡ SecKB — offensive tactic search</h1>
+  <div id="stats">loading…</div>
+</header>
+<main>
+  <input id="q" placeholder="e.g. rbash escape no vi / PostgreSQL COPY FROM PROGRAM / 9.13.4 traversal" autofocus>
+  <div id="pills"></div>
+  <div id="results"><div class="empty">Type a query and press Enter.</div></div>
+</main>
+<script>
+const PHASES = ["recon","foothold","auth_bypass","lateral","privesc","evasion","concept"];
+let phase = null;
+const $ = (s) => document.querySelector(s);
+
+fetch("/api/stats").then(r=>r.json()).then(s=>{
+  $("#stats").textContent = `${s.cards} cards · ${s.docs.active} active / ${s.docs.draft} draft / ${s.docs.skipped} skipped · avg score ${s.avgScore}${s.readonly?" · public":""}`;
+});
+
+const pills = $("#pills");
+PHASES.forEach(p=>{
+  const b = document.createElement("button");
+  b.className = "pill"; b.textContent = p;
+  b.onclick = () => { phase = phase===p?null:p; [...pills.children].forEach(x=>x.classList.toggle("on", x.textContent===phase)); run(); };
+  pills.appendChild(b);
+});
+
+const esc = (s)=>String(s).replace(/[&<>]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;'}[c]));
+
+async function run(){
+  const query = $("#q").value.trim();
+  if(!query){ $("#results").innerHTML='<div class="empty">Type a query and press Enter.</div>'; return; }
+  $("#results").innerHTML='<div class="empty">searching…</div>';
+  const res = await fetch("/api/search",{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify({query,phase:phase||undefined,topK:10})});
+  if(!res.ok){ $("#results").innerHTML='<div class="empty">error '+res.status+'</div>'; return; }
+  const {results} = await res.json();
+  if(!results.length){ $("#results").innerHTML='<div class="empty">no hits</div>'; return; }
+  $("#results").innerHTML = results.map(card).join("");
+}
+
+function card(c){
+  const cmds = (c.commands||[]).map(x=>`<pre><button onclick="navigator.clipboard.writeText(this.nextSibling.textContent);this.textContent='✓'">copy</button><code>${esc(x)}</code></pre>`).join("");
+  const meta = [`<span class="ph">${c.phase}</span>`, c.ports.length?`:${c.ports.join(",")}`:"", c.services.join(" "), esc(c.docPath)].filter(Boolean).join(" · ");
+  return `<div class="card" data-id="${esc(c.id)}">
+    <h3 onclick="expand(this)">${esc(c.title)}</h3>
+    <div class="meta">${meta} · score ${c.score}</div>
+    <div class="sum">${esc(c.summary)}</div>
+    ${(c.triggers||[]).length?`<div class="meta">${c.triggers.map(t=>`<span class="tag">#${esc(t)}</span>`).join(" ")}</div>`:""}
+    ${cmds}
+    <div class="det"></div>
+  </div>`;
+}
+
+async function expand(h){
+  const el = h.parentElement, det = el.querySelector(".det");
+  if(det.style.display==="block"){ det.style.display="none"; return; }
+  det.style.display="block"; det.textContent="loading…";
+  const c = await (await fetch("/api/cards/"+encodeURIComponent(el.dataset.id))).json();
+  det.innerHTML = `<div class="meta">tags: ${(c.tags||[]).join(", ")||"—"}</div>`+
+    (c.rawExcerpt?`<pre><button onclick="navigator.clipboard.writeText(this.nextSibling.textContent);this.textContent='✓'">copy</button><code>${esc(c.rawExcerpt)}</code></pre>`:"<div class='meta'>raw excerpt hidden</div>");
+}
+
+$("#q").addEventListener("keydown",e=>{ if(e.key==="Enter") run(); });
+</script>
+</body>
+</html>
