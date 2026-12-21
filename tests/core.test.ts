@@ -179,6 +179,7 @@ test("GET / serves the AskCyber UI and GET /logo.png the logo", async () => {
   const html = await ui.text();
   expect(html).toContain("AskCyber is an ultra-minimal, open-source 3-domain security knowledge base");
   expect(html).toContain('src="/logo.png"');
+  expect(html).toContain('href="https://github.com/flashoop/askcyber"');
   const logo = await fetch(`http://127.0.0.1:${srv.port}/logo.png`);
   expect(logo.status).toBe(200);
   expect(logo.headers.get("content-type")).toContain("image/png");
