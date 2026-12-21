@@ -212,7 +212,53 @@ ls data/public-cards/compliance/audit_evidence/
 
 ---
 
-## 五、两个数据库的分工与日常更新指南
+## 五、全链路逻辑图、双数据库分工与日常更新指南
+
+### 5.0 全链路操作逻辑图
+
+```mermaid
+flowchart TD
+    subgraph Input["1. 原始素材目录 kb/（程序只读）"]
+        Priv["kb/Private/domain/\n杂乱原稿 / 私有笔记\n(.gitignore 忽略，绝不进 Git)"]
+        Pub["kb/Public/domain/\n干净公开卡片 / 社区 PR\n(Git 追踪，公开发布源)"]
+    end
+
+    Sync["2. 运行 bun run src/cli.ts sync\n清洗 -> 日志折叠 -> 脱敏 -> LLM/规则蒸馏 -> Embedding"]
+
+    subgraph LocalOut["3. 本机全量产物 data/（含 Public + Private）"]
+        FullDB[("data/kb.sqlite\n全量主库 + rawExcerpt")]
+        FullCards["data/cards/\n全部卡片 Markdown 树\n(visibility: personal | public)"]
+        Distill["data/distilled/*.json\n本地调试快照（自动维护）"]
+    end
+
+    Review["4. 人工筛选（仅针对 Private 洗出的卡）\n用 rg -l '^visibility: personal$' data/cards/ 挑卡\n① 删 id/visibility/source 拷进 kb/Public/\n② 删掉 kb/Private/ 对应原稿（防重复）"]
+
+    LocalServe["本机全量预览\nbun run src/cli.ts serve\n(读 kb.sqlite，含 Private + 原文)"]
+
+    PubCmd["5. 运行 bun run src/cli.ts publish\n严格只导出 visibility='public' 且 active\n（kb/Private 永远不会导出）"]
+
+    subgraph PubOut["6. 公网只读产物（零 Private、零 rawExcerpt）"]
+        PubDB[("data/public-kb.sqlite\n公网只读库")]
+        PubCards["data/public-cards/\n公开 Agentic Search 卡片树 + INDEX.md"]
+    end
+
+    PubServe["公网只读服务\nREADONLY=1 bun run src/cli.ts serve\n(5 秒 inode 自动热重载，无需重启)"]
+
+    Priv --> Sync
+    Pub --> Sync
+    Sync --> FullDB
+    Sync --> FullCards
+    Sync --> Distill
+
+    FullDB --> LocalServe
+    FullCards -->|"只搬运 visibility: personal\n(已在 Public 的不动!)"| Review
+    Review -->|"放入 kb/Public/ 并删 Private 原稿\n再跑 sync --heuristic"| Pub
+
+    FullDB --> PubCmd
+    PubCmd --> PubDB
+    PubCmd --> PubCards
+    PubDB --> PubServe
+```
 
 ### 5.1 `./data/kb.sqlite` 与 `./data/public-kb.sqlite` 的区别
 

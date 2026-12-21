@@ -18,22 +18,54 @@
 
 ---
 
-## 二、5 步把原始笔记洗成高质量 PR 卡片
+## 二、全链路逻辑图与 5 步操作指南
 
-> **先看一眼全链路（为什么不会误泄隐私）**：
-> ```text
-> ① 杂乱原稿放进 kb/Private/<domain>/        （隐私区，不进 Git，publish 永远不会导出）
->      ↓
-> ② bun run src/cli.ts sync                  （LLM 洗成干净卡片 -> ./data/cards/，调试快照 -> ./data/distilled/）
->      ↓
-> ③【人工把关】从 ./data/cards/ 挑干净的 .md 拷进 kb/Public/<domain>/
->    并移走/删除 kb/Private/ 中对应的原稿（防本机主库重复）
->      ↓
-> ④ bun run src/cli.ts sync --heuristic      （$0 将 kb/Public/ 入库标为 public，自动清理旧 Private 记录与旧 distilled JSON）
->      ↓
-> ⑤ bun run src/cli.ts publish               （只认 kb/Public/ -> 导出 ./data/public-kb.sqlite + ./data/public-cards/）
-> ```
+```mermaid
+flowchart TD
+    subgraph Input["1. 原始素材目录 kb/（程序只读）"]
+        Priv["kb/Private/domain/\n杂乱原稿 / 私有笔记\n(.gitignore 忽略，绝不进 Git)"]
+        Pub["kb/Public/domain/\n干净公开卡片 / 社区 PR\n(Git 追踪，公开发布源)"]
+    end
+
+    Sync["2. 运行 bun run src/cli.ts sync\n清洗 -> 日志折叠 -> 脱敏 -> LLM/规则蒸馏 -> Embedding"]
+
+    subgraph LocalOut["3. 本机全量产物 data/（含 Public + Private）"]
+        FullDB[("data/kb.sqlite\n全量主库 + rawExcerpt")]
+        FullCards["data/cards/\n全部卡片 Markdown 树\n(visibility: personal | public)"]
+        Distill["data/distilled/*.json\n本地调试快照（自动维护）"]
+    end
+
+    Review["4. 人工筛选（仅针对 Private 洗出的卡）\n用 rg -l '^visibility: personal$' data/cards/ 挑卡\n① 删 id/visibility/source 拷进 kb/Public/\n② 删掉 kb/Private/ 对应原稿（防重复）"]
+
+    LocalServe["本机全量预览\nbun run src/cli.ts serve\n(读 kb.sqlite，含 Private + 原文)"]
+
+    PubCmd["5. 运行 bun run src/cli.ts publish\n严格只导出 visibility='public' 且 active\n（kb/Private 永远不会导出）"]
+
+    subgraph PubOut["6. 公网只读产物（零 Private、零 rawExcerpt）"]
+        PubDB[("data/public-kb.sqlite\n公网只读库")]
+        PubCards["data/public-cards/\n公开 Agentic Search 卡片树 + INDEX.md"]
+    end
+
+    PubServe["公网只读服务\nREADONLY=1 bun run src/cli.ts serve\n(5 秒 inode 自动热重载，无需重启)"]
+
+    Priv --> Sync
+    Pub --> Sync
+    Sync --> FullDB
+    Sync --> FullCards
+    Sync --> Distill
+
+    FullDB --> LocalServe
+    FullCards -->|"只搬运 visibility: personal\n(已在 Public 的不动!)"| Review
+    Review -->|"放入 kb/Public/ 并删 Private 原稿\n再跑 sync --heuristic"| Pub
+
+    FullDB --> PubCmd
+    PubCmd --> PubDB
+    PubCmd --> PubCards
+    PubDB --> PubServe
+```
+
 > - **`kb/Private/` 绝不会被 `publish` 自动导出**：想公开哪张卡，必须经过你人工审核并放入 `kb/Public/`；
+> - **已经在 `kb/Public/` 里的笔记不要再从 `data/cards/` 拷回 `kb/Public/`**，只搬运 `visibility: personal` 的卡片；
 > - **`./data/distilled/` 是什么**：每次 `sync` 自动维护的本地调试 JSON 快照（删掉 `kb/Private/` 原稿后下次 `sync` 会自动清理），不参与 `serve`/`publish`，平时无需手工处理。
 
 ### Step 1 · Fork 并克隆仓库
