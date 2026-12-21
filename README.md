@@ -9,6 +9,11 @@
 - **Bring Your Own Key (BYOK) Distillation**: Clone the repo, plug in your own LLM and Embedding API keys, and run `sync` to **locally redact sensitive data, fold noisy scanner logs, distill Markdown notes into Agent-Ready atomic cards, and build indexes** for your AI Agents (a `$0` offline heuristic mode is also included).
 - **Open Knowledge, Private Isolation**: Community notes live under `kb/Public/{redteam,blueteam,compliance}/` via PRs; personal notes in `kb/Private/` remain gitignored and isolated locally.
 
+**Guides & Documentation**:
+- [Configuration & Operations Runbook (中文)](doc/CONFIGURATION-AND-RUNBOOK.md) — full config reference, dual-database model, Ollama switch, `systemd` + Caddy HTTPS deployment, and troubleshooting.
+- [Contribute From Raw Notes Guide (中文)](doc/CONTRIBUTE-FROM-RAW-NOTES.md) — step-by-step workflow to turn messy local Markdown/Obsidian notes into clean PR cards without leaking secrets.
+- [CONTRIBUTING.md](CONTRIBUTING.md) — PR rules, safety redlines, and templates.
+
 ---
 
 ### 中文简介
@@ -71,6 +76,47 @@ bun test && bun run typecheck               # 100% offline, $0 (also run in CI w
 API: `POST /api/search {"query": "...", "domain": "blueteam", "phase": "detection", "topK": 5}`. `domain` and
 `phase` are optional, and every hit carries its `domain`. `GET /api/stats` includes `domains: {redteam, blueteam, compliance}`
 (active card counts).
+
+## Workflow & Dual-Database Model
+
+```mermaid
+flowchart TD
+    Priv["kb/Private/domain/\nRaw & private notes (gitignored)"] --> Sync["bun run src/cli.ts sync\nClean -> Redact -> Distill -> Embed"]
+    Pub["kb/Public/domain/\nClean public notes (tracked in Git)"] --> Sync
+
+    Sync --> FullDB[("data/kb.sqlite\nFull local DB + rawExcerpt")]
+    Sync --> FullCards["data/cards/\nAll active Markdown cards"]
+    Sync --> Distill["data/distilled/*.json\nLocal debug snapshots"]
+
+    FullDB --> LocalServe["Local Full Preview\nbun run src/cli.ts serve"]
+    FullCards -->|"Pick visibility: personal only\nStrip id/visibility/source -> move to kb/Public/\nRemove kb/Private/ original"| Pub
+
+    FullDB --> PubCmd["bun run src/cli.ts publish\nActive + Public only (no Private, no rawExcerpt)"]
+    PubCmd --> PubDB[("data/public-kb.sqlite\nPublic read-only DB")]
+    PubCmd --> PubCards["data/public-cards/\nPublic Agentic Search tree + INDEX.md"]
+    PubDB --> PubServe["Public Read-Only Service\nREADONLY=1 bun run src/cli.ts serve\n(auto hot-reloads inode in <= 5s)"]
+```
+
+### Local Full Preview vs. Public-Only Mode
+
+| Mode | Command | Database Loaded | Scope |
+| :--- | :--- | :--- | :--- |
+| **Local Full** | `bun run src/cli.ts serve` | `./data/kb.sqlite` | `kb/Public/` + `kb/Private/`, includes sanitized `rawExcerpt` |
+| **Public Read-Only** | `bun run src/cli.ts publish && READONLY=1 bun run src/cli.ts serve` | `./data/public-kb.sqlite` | **`kb/Public/` active cards only** (`kb/Private/` & `rawExcerpt` stripped, 20 req/min/IP rate limit) |
+
+- **No duplicates rule**: Keep each note in **either** `kb/Private/` **or** `kb/Public/` — never both. Once you copy a distilled card from `data/cards/` into `kb/Public/`, remove the original from `kb/Private/` before running `sync`.
+- **`data/distilled/*.json`** is an automatically maintained local debug snapshot (cleaned up on `sync` when source notes are removed; never read by `serve` or `publish`).
+- See [doc/CONFIGURATION-AND-RUNBOOK.md](doc/CONFIGURATION-AND-RUNBOOK.md) for all update scenarios, Ollama local embedding switch, `systemd` unit, Caddy HTTPS, and troubleshooting.
+
+## Contributing From Raw Notes (5 Steps)
+
+You can author short notes directly from [templates/](templates/), or use AskCyber's built-in distillation pipeline to turn messy local Obsidian/CTF/runbook notes into clean PR cards (see full guide in [doc/CONTRIBUTE-FROM-RAW-NOTES.md](doc/CONTRIBUTE-FROM-RAW-NOTES.md)):
+
+1. **Fork & install**: `git clone` your fork and run `bun install`.
+2. **Stage raw notes privately**: Copy raw `.md` files into `kb/Private/{blueteam|compliance|redteam}/` (gitignored; never committed or exported by `publish`).
+3. **Distill locally (BYOK)**: Set `SECKB_LLM_API_KEY` in `.env` and run `bun run src/cli.ts sync` to fold logs, redact lab IPs/secrets, and emit clean cards under `data/cards/`.
+4. **Pick & move to `kb/Public/`**: List only privately-distilled cards via `rg -l "^visibility: personal$" data/cards/`, review them, copy chosen cards to `kb/Public/<domain>/`, strip the `id`/`visibility`/`source` frontmatter lines, and delete the corresponding original from `kb/Private/` to prevent duplicates.
+5. **Verify & open PR**: Run `bun run src/cli.ts sync --heuristic && bun run src/cli.ts audit && bun test`, check `git status` shows only `kb/Public/` files, then commit and open a PR.
 
 ## Dual-mode search: API or Agentic Search over a `cards/` tree
 
