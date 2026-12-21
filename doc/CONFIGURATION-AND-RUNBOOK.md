@@ -98,6 +98,7 @@ seckb_ignore: true           # 跳过该文档，不入库
 seckb_kind: textbook         # 强制按教材模式切片（writeup | textbook）
 seckb_visibility: public     # 显式标记允许导出到公网只读库（personal | public）
 seckb_domain: blueteam       # 覆盖目录推断的域（redteam | blueteam | compliance）
+tags: [detection/ssh, hardening]   # 可选：与正文 #标签 合并并经 tagAliases 归一；也支持 `a, b` 逗号写法与 Obsidian 的 `- a` 多行列表
 ---
 ```
 

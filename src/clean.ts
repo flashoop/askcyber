@@ -68,6 +68,8 @@ function parseFrontmatter(text: string): { body: string; fm: Record<string, stri
     const m = line.match(FRONT_KEYS);
     if (m) fm[m[1]] = m[2].replace(/^["']|["']$/g, "").toLowerCase();
   }
+  const t = text.slice(3, end).match(/^tags[ \t]*:[ \t]*(.*)((?:\r?\n[ \t]*-[ \t]*.+)*)/m); // inline [a, "b"] / a, b / Obsidian "- a" block list
+  if (t) fm.tags = t[1] + t[2].replace(/\r?\n[ \t]*-[ \t]*/g, ","); // case kept: aliases are case-sensitive
   return { body: text.slice(end + 4).replace(/^\r?\n/, ""), fm };
 }
 
@@ -214,7 +216,8 @@ export function processDoc(absPath: string, relPath: string, raw: string, config
   const domain: Domain = (DOMAINS as readonly string[]).includes(fm.seckb_domain) ? (fm.seckb_domain as Domain)
     : /(^|\/)blueteam\//.test(relPath) ? "blueteam" : /(^|\/)compliance\//.test(relPath) ? "compliance" : "redteam";
 
-  const { cleaned, tags, brokenMedia } = cleanMarkdown(body, config.tagAliases);
+  const { cleaned, tags: bodyTags, brokenMedia } = cleanMarkdown(body, config.tagAliases);
+  const tags = [...new Set([...(fm.tags ?? "").replace(/[[\]]/g, "").split(",").map((x) => normalizeTag(x.trim().replace(/^["'#]+|["']$/g, ""), config.tagAliases)), ...bodyTags])].filter(Boolean);
   const hints = chainHints(relPath);
 
   let status: Status;

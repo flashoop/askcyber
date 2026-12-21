@@ -634,9 +634,28 @@ test("writeCardsTree round trip: exported card copied into Public/redteam re-syn
   const [c] = cards;
   expect(c.title).toBe(orig.title);
   expect(["Triggers", "Commands"]).not.toContain(c.title);
-  expect(c.summary.startsWith(orig.summary)).toBe(true);
+  expect(c.summary).toBe(orig.summary); // labelled blocks stripped before the summary is built
+  expect(c.summary).not.toContain("Triggers");
+  expect(c.summary).not.toContain("Commands");
   expect(c.commands).toEqual(orig.commands);
+  expect(c.tags.length).toBeGreaterThan(0);
+  expect(c.tags).toEqual(orig.tags);         // via frontmatter tags: [...]
+  expect(c.triggers.length).toBeGreaterThan(0);
+  expect(c.triggers).toEqual(orig.triggers); // via the **Triggers** bullets
   expect([c.domain, c.visibility]).toEqual(["redteam", "public"]);
   dbB.close();
   rmSync(root, { recursive: true, force: true });
+});
+
+test("frontmatter tags: JSON/YAML inline array, comma list, Obsidian block list; aliased + merged with body #tags", () => {
+  const body = "# Note\nEnough meaningful body text to clear the eighty character quality gate for this note. #body/tag\n```\nsudo id\n```";
+  const aliases = { postgre: "service/postgresql", linux_priv_escaltion: "privesc/linux" };
+  const tagsOf = (fm: string) => processDoc("/x/n.md", "n.md", `---\n${fm}\n---\n${body}`, { ...config, tagAliases: aliases }).tags;
+  expect(tagsOf('tags: ["privesc/linux","privesc/docker"]')).toEqual(["privesc/linux", "privesc/docker", "body/tag"]); // writeCardsTree JSON
+  expect(tagsOf("tags: [postgre, '#Recon/SMB', \"x\"]")).toEqual(["service/postgresql", "Recon/SMB", "x", "body/tag"]); // YAML inline, case kept
+  expect(tagsOf("tags: linux_priv_escaltion/docker, web")).toEqual(["privesc/linux/docker", "web", "body/tag"]);       // comma list + nested alias
+  expect(tagsOf("seckb_domain: blueteam\ntags:\n  - detection/ssh\n  - \"#hardening\"\nother: 1")).toEqual(["detection/ssh", "hardening", "body/tag"]); // block list
+  expect(tagsOf("tags: []")).toEqual(["body/tag"]);
+  expect(tagsOf("title: no tags here")).toEqual(["body/tag"]);
+  expect(tagsOf("tags: [body/tag]")).toEqual(["body/tag"]); // deduped against the body tag
 });

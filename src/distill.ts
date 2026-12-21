@@ -140,9 +140,12 @@ export function distillHeuristic(doc: ProcessedDoc): Card[] {
   }
   return secs.slice(0, 5).map((s, i) => {
     const text = (s.heading + "\n" + s.content).trim();
-    const triggers = [...new Set([...doc.chainHints, ...doc.tags])].slice(0, 10);
-    const title = clampStr(s.heading || prose(s.content).slice(0, 80) || box + " tactic", 4, 180, box);
-    const summary = clampStr(prose(s.content).slice(0, 700) || title, 15, 700, box + " writeup");
+    const cut = s.content.search(/^\*\*(Triggers|Commands)\*\*\s*$/m); // labelled blocks of a writeCardsTree() card copied back into kb/
+    const body = cut < 0 ? s.content : s.content.slice(0, cut);
+    const cardTriggers = cut < 0 ? [] : [...s.content.slice(cut).split(/^\*\*Commands\*\*/m)[0].matchAll(/^- (.+)$/gm)].map((m) => m[1].trim());
+    const triggers = [...new Set([...cardTriggers, ...doc.chainHints, ...doc.tags])].slice(0, 10);
+    const title = clampStr(s.heading || prose(body).slice(0, 80) || box + " tactic", 4, 180, box);
+    const summary = clampStr(prose(body).slice(0, 700) || title, 15, 700, box + " writeup");
     return CardSchema.parse({
       id: `${doc.slug}#${i}`,
       docPath: doc.relPath,
