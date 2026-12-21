@@ -1,0 +1,22 @@
+name: pr-check
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: oven-sh/setup-bun@v2
+      - run: bun install
+      - run: bun test
+      - run: bun run typecheck
+      - run: bun run src/cli.ts audit
+      - name: Secret scan kb/Public
+        run: |
+          if grep -rEn --include='*.md' -e '-----BEGIN .* PRIVATE KEY-----' -e 'AKIA[0-9A-Z]{16}' -e 'sk-[A-Za-z0-9]{20,}' kb/Public; then
+            echo "::error::secret-like string in kb/Public (matches above)"; exit 1
+          fi
+          echo "secret scan clean"

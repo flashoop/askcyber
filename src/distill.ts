@@ -1,13 +1,15 @@
 // distill.ts — writeup->tactic-cards (LLM or heuristic) + textbook H2/H3 splitter.
 import { z } from "zod";
 import { basename } from "node:path";
-import type { Config, ProcessedDoc } from "./clean.ts";
+import { DOMAINS, redact, type Config, type Domain, type ProcessedDoc } from "./clean.ts";
 
 export const CardSchema = z.object({
   id: z.string(),
   docPath: z.string(),
   visibility: z.enum(["personal", "public"]),
-  phase: z.enum(["recon", "foothold", "auth_bypass", "lateral", "privesc", "evasion", "concept"]),
+  domain: z.enum(DOMAINS),
+  phase: z.enum(["recon", "foothold", "auth_bypass", "lateral", "privesc", "evasion",
+    "hardening", "detection", "response", "control", "audit_evidence", "concept"]),
   title: z.string().min(4).max(180),
   triggers: z.array(z.string()).max(10),
   ports: z.array(z.number().int()).default([]),
@@ -39,22 +41,33 @@ function sectionize(text: string): Section[] {
   return secs.length ? secs : [{ level: 0, heading: "", content: text }];
 }
 
-const PHASES = {
+const PHASES: Record<string, RegExp> = {
   recon: /\b(nmap|recon|enumerat|scan|gobuster|ffuf|dirb|port|subdomain)\b/i,
   foothold: /\b(exploit|rce|upload|webshell|reverse shell|sqli|sql injection|lfi|rfi|command injection|cve-|poc)\b/i,
   auth_bypass: /\b(auth|bypass|login|credential|password|hash|crack|hydra|brute|token|jwt)\b/i,
   lateral: /\b(lateral|pivot|tunnel|chisel|proxychains|port.?forward|jump)\b/i,
   privesc: /\b(privesc|privilege|sudo|suid|setuid|root|docker|cron|capabilit|kernel|gtfobins|dirtycow)\b/i,
   evasion: /\b(evasion|obfuscat|av bypass|amsi|defender|disable.?firewall)\b/i,
+  hardening: /\b(harden\w*|baseline|cis|patch\w*|least privilege|sysctl|selinux|apparmor|ufw|iptables|mfa|sshd_config|gpo)\b/i,
+  detection: /\b(detect\w*|sigma|yara|siem|splunk|kql|spl|alert\w*|ioc|sysmon|auditd|edr|hunt\w*|event ?id)\b/i,
+  response: /\b(incident|respon\w*|revok\w*|rotat\w*|contain\w*|eradicat\w*|recover\w*|triage|forensic\w*|isolat\w*|playbook|dfir|timeline)\b/i,
+  control: /\b(control|policy|requirement|iso ?27001|nist|soc ?2|pci|gdpr|hipaa|annex|clause|mlps)\b/i,
+  audit_evidence: /\b(evidence|audit\w*|attestation|screenshot|sampl\w*|walkthrough|population)\b/i,
+};
+// Each domain only infers its own phases; "concept" is the shared no-signal fallback.
+const DOMAIN_PHASES: Record<Domain, Card["phase"][]> = {
+  redteam: ["recon", "foothold", "auth_bypass", "lateral", "privesc", "evasion"],
+  blueteam: ["hardening", "detection", "response"],
+  compliance: ["control", "audit_evidence"],
 };
 
-function inferPhase(text: string): Card["phase"] {
-  let best: Card["phase"] = "foothold", n = 0;
-  for (const [p, re] of Object.entries(PHASES)) {
-    const c = (text.match(new RegExp(re, "gi")) || []).length;
-    if (c > n) { n = c; best = p as Card["phase"]; }
+function inferPhase(text: string, domain: Domain): Card["phase"] {
+  let best: Card["phase"] = "concept", n = 0;
+  for (const p of DOMAIN_PHASES[domain]) {
+    const c = (text.match(new RegExp(PHASES[p], "gi")) || []).length;
+    if (c > n) { n = c; best = p; }
   }
-  return n ? best : "concept";
+  return best;
 }
 
 function fences(text: string): string[] {
@@ -134,7 +147,8 @@ export function distillHeuristic(doc: ProcessedDoc): Card[] {
       id: `${doc.slug}#${i}`,
       docPath: doc.relPath,
       visibility: doc.visibility,
-      phase: inferPhase(text),
+      domain: doc.domain,
+      phase: inferPhase(text, doc.domain),
       title,
       triggers,
       ports: extractPorts(text),
@@ -166,6 +180,7 @@ export function distillTextbook(doc: ProcessedDoc): Card[] {
       id: `${doc.slug}#${idx++}`,
       docPath: doc.relPath,
       visibility: doc.visibility,
+      domain: doc.domain,
       phase: "concept",
       title,
       triggers: doc.tags.slice(0, 10),
@@ -181,11 +196,16 @@ export function distillTextbook(doc: ProcessedDoc): Card[] {
   return out.length ? out : distillHeuristic(doc);
 }
 
-const LLM_SYS =
-  "You distill offensive-security CTF/lab writeups into 1-5 atomic, self-contained tactic cards. " +
+const AGENT_READY =
   "Preserve EXACT ports, software versions, CLI flags, SQL syntax, file paths, and bilingual CN/EN keywords. " +
-  'Reply with a single JSON object and nothing else: {"cards":[{"phase","title","triggers":[],"ports":[],"services":[],"tags":[],"summary","commands":[],"rawExcerpt"}]}. ' +
-  "phase is one of recon|foothold|auth_bypass|lateral|privesc|evasion|concept.";
+  "Agent-ready rules: (1) generalize lab usernames, cracked passwords and raw hashes into <USER>, <PASS>, <HASH>; never output a real credential pair such as name:password. " +
+  "(2) commands[] holds ONLY executable command templates or verification commands, never raw /etc/passwd lines, logs or tool output; put fingerprints and indicators in triggers[]. " +
+  'Reply with a single JSON object and nothing else: {"cards":[{"phase","title","triggers":[],"ports":[],"services":[],"tags":[],"summary","commands":[],"rawExcerpt"}]}. phase is one of ';
+const LLM_SYS: Record<Domain, string> = {
+  redteam: "You distill offensive-security CTF/lab writeups into 1-5 atomic, self-contained tactic cards. ",
+  blueteam: "You distill defensive-security notes (hardening, detection engineering, incident response) into 1-5 atomic, self-contained defense cards; commands[] are hardening steps, detection queries (Sigma/KQL/SPL) or verification checks. ",
+  compliance: "You distill security-compliance notes into 1-5 atomic, self-contained control cards; name framework control IDs (ISO 27001, NIST 800-53, SOC 2, PCI DSS, MLPS) in tags[], and commands[] are checks an auditor can run to collect evidence. ",
+};
 
 // OpenCode Go, Anthropic Messages route: POST {baseUrl}/v1/messages, Bearer auth. Go also requires a
 // custom user agent and a stable per-conversation x-opencode-session (one conversation per doc).
@@ -203,7 +223,7 @@ async function callLLM(doc: ProcessedDoc, config: Config, key: string): Promise<
     body: JSON.stringify({
       model: config.llm.model,
       max_tokens: 16000,
-      system: LLM_SYS,
+      system: LLM_SYS[doc.domain] + AGENT_READY + [...DOMAIN_PHASES[doc.domain], "concept"].join("|") + ".",
       messages: [{ role: "user", content: `File: ${doc.relPath}\nChain hints: ${doc.chainHints.join(" | ")}\nTags: ${doc.tags.join(", ")}\n\n${doc.cleaned.slice(0, 12000)}` }],
     }),
   });
@@ -217,22 +237,26 @@ async function callLLM(doc: ProcessedDoc, config: Config, key: string): Promise<
   const parsed = JSON.parse(text.slice(s, e + 1));
   const raw: any[] = parsed.cards ?? parsed.tactics ?? [];
   if (!raw.length) throw new Error("LLM returned no cards");
-  return raw.slice(0, 5).map((c, i) =>
-    CardSchema.parse({
+  const r = (x: unknown) => redact(String(x ?? "")); // the model can echo IPs/keys back: redact its output too
+  return raw.slice(0, 5).map((c, i) => {
+    const title = clampStr(r(c.title), 4, 180, doc.slug), summary = clampStr(r(c.summary), 15, 700, doc.slug);
+    return CardSchema.parse({
       id: `${doc.slug}#${i}`,
       docPath: doc.relPath,
       visibility: doc.visibility,
-      phase: c.phase ?? "concept",
-      title: clampStr(String(c.title ?? ""), 4, 180, doc.slug),
-      triggers: (c.triggers ?? []).slice(0, 10).map(String),
+      domain: doc.domain,
+      phase: [...DOMAIN_PHASES[doc.domain], "concept"].includes(c.phase) ? c.phase : inferPhase(title + " " + summary, doc.domain),
+      title,
+      triggers: (c.triggers ?? []).slice(0, 10).map(r),
       ports: (c.ports ?? []).map(Number).filter(Number.isInteger),
       services: (c.services ?? []).map(String),
       tags: [...new Set([...(c.tags ?? []).map(String), ...doc.tags])].slice(0, 20),
-      summary: clampStr(String(c.summary ?? ""), 15, 700, doc.slug),
-      commands: (c.commands ?? []).slice(0, 10).map((x: any) => String(x).slice(0, 300)),
-      rawExcerpt: String(c.rawExcerpt ?? "").slice(0, 3000),
+      summary,
+      commands: (c.commands ?? []).slice(0, 10).map((x: any) => r(x).slice(0, 300)),
+      rawExcerpt: r(c.rawExcerpt).slice(0, 3000),
       score: doc.score,
-    }));
+    });
+  });
 }
 
 export type DistillMode = "llm" | "heuristic";

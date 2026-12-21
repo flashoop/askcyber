@@ -23,6 +23,8 @@ export function loadConfig(path = "./seckb.config.json"): Config {
 export type Visibility = "personal" | "public";
 export type Kind = "writeup" | "textbook";
 export type Status = "active" | "draft" | "skipped";
+export type Domain = "redteam" | "blueteam" | "compliance";
+export const DOMAINS = ["redteam", "blueteam", "compliance"] as const satisfies readonly Domain[];
 
 export interface ProcessedDoc {
   path: string;        // absolute
@@ -30,6 +32,7 @@ export interface ProcessedDoc {
   slug: string;
   kind: Kind;
   visibility: Visibility;
+  domain: Domain;
   sha256: string;
   status: Status;
   score: number;
@@ -54,7 +57,7 @@ export function slugify(relPath: string): string {
   return `${base}-${sha256(relPath).slice(0, 6)}`;
 }
 
-const FRONT_KEYS = /^(seckb_ignore|seckb_kind|seckb_visibility)\s*:\s*(.+?)\s*$/;
+const FRONT_KEYS = /^(seckb_ignore|seckb_kind|seckb_visibility|seckb_domain)\s*:\s*(.+?)\s*$/;
 
 function parseFrontmatter(text: string): { body: string; fm: Record<string, string> } {
   const fm: Record<string, string> = {};
@@ -207,6 +210,9 @@ export function processDoc(absPath: string, relPath: string, raw: string, config
     fm.seckb_visibility === "public" || inDir(config.publicSubdirs) ? "public" : "personal";
   const kind: Kind =
     fm.seckb_kind === "textbook" || inDir(config.textbookSubdirs) ? "textbook" : "writeup";
+  // frontmatter seckb_domain > path segment (blueteam/, compliance/, redteam/) > default redteam
+  const domain: Domain = (DOMAINS as readonly string[]).includes(fm.seckb_domain) ? (fm.seckb_domain as Domain)
+    : /(^|\/)blueteam\//.test(relPath) ? "blueteam" : /(^|\/)compliance\//.test(relPath) ? "compliance" : "redteam";
 
   const { cleaned, tags, brokenMedia } = cleanMarkdown(body, config.tagAliases);
   const hints = chainHints(relPath);
@@ -226,6 +232,7 @@ export function processDoc(absPath: string, relPath: string, raw: string, config
     slug: slugify(relPath),
     kind,
     visibility,
+    domain,
     sha256: sha256(raw),
     status,
     score: status === "skipped" ? 0 : scoreDoc(cleaned, brokenMedia, tags.length, hints.length),
@@ -243,6 +250,7 @@ export function scanVault(config: Config): ProcessedDoc[] {
   for (const rel of glob.scanSync({ cwd: config.vaultDir, onlyFiles: true })) {
     const relPath = rel.replaceAll("\\", "/");
     if (config.ignoreDirs.some((d) => relPath === d || relPath.startsWith(d + "/") || relPath.includes("/" + d + "/"))) continue;
+    if (/(^|\/)README\.md$/i.test(relPath)) continue; // directory READMEs are docs about the KB, not cards
     const abs = join(config.vaultDir, relPath);
     docs.push(processDoc(abs, relPath, fs.readFileSync(abs, "utf8"), config));
   }

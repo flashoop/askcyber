@@ -4,3 +4,4 @@ data/
 *.sqlite-shm
 .env
 node_modules/
+kb/Private/

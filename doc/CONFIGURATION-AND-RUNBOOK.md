@@ -1,6 +1,8 @@
 # SecKB (`~/askcyber`) 配置与运行指南
 
-本文档覆盖 `~/askcyber` 的完整配置说明、本地开发与验证命令、Obsidian 同步流程，以及同机 VPS 公网只读部署（Pattern A）运维手册。
+本文档覆盖 `~/askcyber` 的完整配置说明、本地开发与验证命令、知识库（`kb/`）三域目录约定与 PR 贡献流程，以及同机 VPS 公网只读部署（Pattern A，5 分钟自动同步）运维手册。
+
+SecKB 现为**单仓库三域**开源知识库：`redteam`（攻击技术）、`blueteam`（加固 / 检测 / 应急响应）、`compliance`（合规控制项与审计证据）。
 
 ---
 
@@ -29,7 +31,7 @@ bun run typecheck     # TypeScript 类型检查
 
 ```json
 {
-  "vaultDir": "/home/ubuntu/RAG",
+  "vaultDir": "./kb",
   "dataDir": "./data",
   "textbookSubdirs": ["Books"],
   "publicSubdirs": ["Public"],
@@ -58,15 +60,25 @@ bun run typecheck     # TypeScript 类型检查
 }
 ```
 
-> **重要路径约定（当前所有公开文档放在 `/home/ubuntu/RAG/Public`）**：
-> - `vaultDir` 必须填父目录 **`/home/ubuntu/RAG`**，配合 `publicSubdirs: ["Public"]`，这样 `/home/ubuntu/RAG/Public/` 下的所有 `.md` 才会自动识别为 `visibility: "public"` 并在 `publish` 时导出到公网只读库；
-> - **切勿**把 `vaultDir` 直接写成 `/home/ubuntu/RAG/Public`，否则相对路径不含 `Public/` 前缀，所有文档会被当成 `personal` 导致导出 0 条；
-> - Linux 路径严格区分大小写，注意保持磁盘目录名为大写的 `/home/ubuntu/RAG/Public`（与 [seckb.config.json](../seckb.config.json) 中的 `vaultDir` 完全一致）。
+> **重要路径约定（知识库位于仓库内 `./kb`）**：
+> ```text
+> kb/Public/redteam/      攻击技术、靶场 / CTF Writeup        -> 公开发布
+> kb/Public/blueteam/     加固基线、检测规则、应急响应        -> 公开发布
+> kb/Public/compliance/   合规控制项 + 审计证据               -> 公开发布
+> kb/Private/             个人私有笔记（已被 .gitignore 忽略，绝不导出、绝不提交）
+> ```
+> - `vaultDir` 填 **`./kb`**，配合 `publicSubdirs: ["Public"]`：只有 `kb/Public/` 下的 `.md` 才会识别为 `visibility: "public"` 并在 `publish` 时导出；`kb/Private/` 与其它目录一律为 `personal`；
+> - **切勿**把 `vaultDir` 写成 `./kb/Public`，否则相对路径不含 `Public/` 前缀，所有文档会被当成 `personal` 导致导出 0 条；
+> - **域（domain）判定优先级**：Frontmatter `seckb_domain` > 路径片段（`blueteam/` → blueteam，`compliance/` → compliance，`redteam/` → redteam）> 默认 `redteam`；
+> - 任意目录下的 `README.md` 不会入库，可用于说明目录用途；新笔记请从 `templates/`（`redteam.md` / `blueteam.md` / `compliance.md`）复制，贡献规则见 [CONTRIBUTING.md](../CONTRIBUTING.md)；
+> - Linux 路径严格区分大小写，目录名保持 `kb/Public`、`kb/Private`（大写 P）。
+>
+> **从旧版 `/home/ubuntu/RAG` 迁移**：把私有笔记移入 `kb/Private/`，确认已脱敏、可公开的笔记按域移入 `kb/Public/<domain>/`；已有的 `./data/kb.sqlite` 在下次 `sync` / `serve` 打开时会自动补加 `domain` 列（旧数据默认 `redteam`），随后执行一次 `sync && publish` 即可。
 
 ### 字段逐项解释
 | 字段 | 说明 |
 | :--- | :--- |
-| `vaultDir` | Obsidian 仓库根目录（当前为 `/home/ubuntu/RAG`，公开文档放于其下的 `Public/` 子目录）。**全程只读访问**，程序不会往该目录写入任何文件。 |
+| `vaultDir` | 知识库根目录（当前为仓库内 `./kb`，公开文档放于 `kb/Public/{redteam,blueteam,compliance}/`，私有笔记放于 `kb/Private/`）。**全程只读访问**，程序不会往该目录写入任何文件。 |
 | `dataDir` | 所有输出物存放目录（默认 `./data`），包含 `kb.sqlite`、`public-kb.sqlite`、`distilled/*.json`、`quality-report.json`。 |
 | `textbookSubdirs` | 教材类子目录（如 `["Books"]`），其下文档自动走 `H2/H3` 面包屑切分，不调用 LLM 改写。 |
 | `publicSubdirs` | 允许公网只读发布的子目录（如 `["Public"]`）。未命中该目录且无 Frontmatter 显式声明的文档，默认均为 `personal`（绝不导出到公网库）。 |
@@ -83,6 +95,7 @@ bun run typecheck     # TypeScript 类型检查
 seckb_ignore: true           # 跳过该文档，不入库
 seckb_kind: textbook         # 强制按教材模式切片（writeup | textbook）
 seckb_visibility: public     # 显式标记允许导出到公网只读库（personal | public）
+seckb_domain: blueteam       # 覆盖目录推断的域（redteam | blueteam | compliance）
 ---
 ```
 
@@ -119,7 +132,7 @@ PORT=4200
 ```bash
 bun run src/cli.ts audit
 ```
-- 扫描 `vaultDir`，输出 `active` / `draft` / `skipped` 数量与平均质量分；
+- 扫描 `vaultDir`，输出 `active` / `draft` / `skipped` 数量与平均质量分（报告中每篇文档带 `domain` 字段）；
 - 生成详细报告 `./data/quality-report.json`，可快速定位空文件（如 `Meathead.md`）、草稿（如 `Chatty.md`）、断链图片与低分文档。
 
 ### Step 2 · 全量 / 增量清洗、脱敏、蒸馏并入库
@@ -134,6 +147,9 @@ bun run src/cli.ts sync --heuristic
 bun run src/cli.ts sync --full
 ```
 - 每篇文档的蒸馏卡片同时保存至 `./data/distilled/<slug>.json`，可随时打开人工抽查脱敏与卡片质量。
+- 三个域各用一套 LLM 提示词与 phase 枚举：redteam `recon|foothold|auth_bypass|lateral|privesc|evasion`，blueteam `hardening|detection|response`，compliance `control|audit_evidence`（三域共用 `concept`）。
+- Agent-Ready 规则：靶场用户名 / 破解出的密码 / 原始哈希一律泛化为 `<USER>`、`<PASS>`、`<HASH>`；`commands[]` 只保留可执行的命令模板或验证命令（指纹类信息放入 `triggers[]`）；LLM 返回的 `title`、`summary`、`triggers`、`commands`、`rawExcerpt` 会再过一遍 `redact()`。
+- 文档的 `domain` 变化（如移动目录或修改 `seckb_domain`）也会触发该文档在增量 `sync` 中重新处理。
 
 ### Step 3 · 跑黄金评测集（量化召回率与脱敏检查）
 ```bash
@@ -143,6 +159,8 @@ bun run src/cli.ts eval
 - `Recall@1`、`Recall@3`、`Recall@5`、`MRR` 与未进 Top-3 的失败查询清单；
 - 脱敏检查（断言卡片中 `192.168.*` 泄露数为 `0`）；
 - 质量门禁断言（断言 `Meathead` 为 `skipped`、`Chatty` / `Bunyip` 为 `draft` 且卡片数为 `0`）。
+
+> 注意：`eval.json` 中的黄金查询仍指向旧版私有靶场笔记（Peppo、Apex 等）。`vaultDir` 切到 `./kb` 后，需按 `kb/` 中的实际笔记改写 `eval.json`，否则召回率会偏低。
 
 ### Step 4 · 终端快速检索
 ```bash
@@ -155,16 +173,20 @@ bun run src/cli.ts search "Responsive FileManager 9.13.4 目录遍历"
 bun run src/cli.ts serve
 ```
 - 默认监听 `http://127.0.0.1:4200`（包含 `personal` + `public` 卡片，支持展开脱敏原文 `rawExcerpt`）。
-- 浏览器访问 `http://127.0.0.1:4200/` 即可在搜索框交互查询；
+- 浏览器访问 `http://127.0.0.1:4200/` 即可在搜索框交互查询：搜索框上方是域切换（All / redteam / blueteam / compliance），下方的 phase 按钮随所选域变化，每张卡片带域徽标，`#stats` 显示各域卡片数；
+- `GET /api/stats` 返回 `domains: { redteam, blueteam, compliance }`（各域 active 卡片数）；
 - API 调用示例：
   ```bash
   # 1. 查看库状态与低分/草稿列表
   curl -s http://127.0.0.1:4200/api/stats | jq
 
-  # 2. 混合检索战术卡
+  # 2. 混合检索卡片（domain / phase 均可选；返回的每条结果都带 domain 字段）
   curl -s -X POST http://127.0.0.1:4200/api/search \
     -H "content-type: application/json" \
     -d '{"query":"113 ident 枚举用户","topK":5}' | jq
+  curl -s -X POST http://127.0.0.1:4200/api/search \
+    -H "content-type: application/json" \
+    -d '{"query":"SSH 暴力破解检测","domain":"blueteam","phase":"detection","topK":5}' | jq
 
   # 3. 查看单张卡片完整详情
   curl -s "http://127.0.0.1:4200/api/cards/<card_id>" | jq
@@ -172,17 +194,15 @@ bun run src/cli.ts serve
 
 ---
 
-## 五、日常修改 Obsidian 笔记后的增量更新
+## 五、日常修改笔记后的增量更新
 
-**唯一真相源原则**：发现某篇素材有误或需要补充步骤时，**直接修改 Obsidian 里的原始 `.md` 文件**：
-1. 在 Mac Obsidian 修改并保存（通过 Obsidian Git 或 Syncthing 自动同步到本机 `vaultDir`）；
-2. 在 Ubuntu 上执行：
+**唯一真相源原则**：发现某篇素材有误或需要补充步骤时，**直接修改 `kb/` 下的原始 `.md` 文件**（可用 Obsidian 直接打开 `kb/` 作为仓库）：
+1. 公开笔记（`kb/Public/**`）：提交 Pull Request 到 `main`。CI（`.github/workflows/pr-check.yml`）会运行 `bun install`、`bun test`、`bun run typecheck`、`bun run src/cli.ts audit`，并扫描 `kb/Public/**/*.md` 中的 `-----BEGIN ... PRIVATE KEY-----`、`AKIA…`、`sk-…`，命中即失败；合并后 VPS 的 5 分钟 Cron 自动 `sync && publish`（见 6.4）。
+2. 私有笔记（`kb/Private/**`，不入 Git）：在本机直接执行：
    ```bash
    cd ~/askcyber
-   # 如果用 Git 同步，先拉取：
-   # git -C /home/ubuntu/RAG pull --ff-only
    bun run src/cli.ts sync       # 仅重跑改动的 1 篇（约 2~5 秒）
-   bun run src/cli.ts publish    # 更新公网只读库（自动导出 /home/ubuntu/RAG/Public 下的文档）
+   bun run src/cli.ts publish    # 更新公网只读库（只导出 kb/Public 下的文档，kb/Private 永不导出）
    ```
 
 ---
@@ -191,7 +211,8 @@ bun run src/cli.ts serve
 
 整体拓扑：
 ```text
-Mac Obsidian --(Obsidian Git 私有库 / Syncthing)--> Ubuntu VPS vaultDir (只读)
+贡献者 PR --> GitHub CI (test / typecheck / audit / 密钥扫描) --> 合并到 main
+  --> VPS Cron 每 5 分钟 git pull --ff-only（HEAD 有变化才继续）
   --> bun run src/cli.ts sync      (写入 ./data/kb.sqlite)
   --> bun run src/cli.ts publish   (原子导出 ./data/public-kb.sqlite，不含 personal 与 rawExcerpt)
   --> systemd 常驻 READONLY=1 serve (127.0.0.1:4200，5 秒内自动热切新库)
@@ -199,13 +220,13 @@ Mac Obsidian --(Obsidian Git 私有库 / Syncthing)--> Ubuntu VPS vaultDir (只�
 ```
 
 ### 6.1 首次导出公网只读库
-确认文档已放在 `/home/ubuntu/RAG/Public/`（且 [seckb.config.json](../seckb.config.json) 中 `vaultDir` 为 `/home/ubuntu/RAG`、`publicSubdirs` 包含 `"Public"`），然后执行：
+确认文档已放在 `kb/Public/{redteam,blueteam,compliance}/`（且 [seckb.config.json](../seckb.config.json) 中 `vaultDir` 为 `./kb`、`publicSubdirs` 包含 `"Public"`），然后执行：
 ```bash
 cd ~/askcyber
 bun run src/cli.ts sync
 bun run src/cli.ts publish
 ```
-执行后会在 `./data/public-kb.sqlite` 原子生成公网库（仅含 `status='active' AND visibility='public'`，且 `raw_excerpt` 已清空）。
+执行后会在 `./data/public-kb.sqlite` 原子生成公网库（仅含 `status='active' AND visibility='public'`，保留 `domain`，且 `raw_excerpt` 已清空；`kb/Private/` 下的文档不会出现）。`publish` 输出会附带各域卡片数，例如 `{"redteam":0,"blueteam":4,"compliance":4}`。
 
 ### 6.2 配置 `systemd` 常驻公网只读服务
 创建 `/etc/systemd/system/seckb-public.service`：
@@ -253,11 +274,14 @@ sudo systemctl reload caddy
 ```
 > 公网只读模式内置：**每 IP 每分钟 20 次查询限流（超限 429）**、**500 条查询向量内存缓存**、**4 KB 请求体上限**、**SQLite 只读句柄打开**。
 
-### 6.4 可选：配置定时同步 Cron（Git 同步方式）
-编辑 `crontab -e`，例如每 10 分钟自动拉取私有 Obsidian Git 仓库并增量更新公网库：
+### 6.4 配置 5 分钟自动同步 Cron（合并 PR 后自动上线）
+编辑 `crontab -e`，每 5 分钟拉取本仓库；只有 `git pull` 让 `HEAD` 发生变化时才执行 `sync && publish`，没有新提交时不做任何处理、不调用任何 API：
 ```cron
-*/10 * * * * cd /home/ubuntu/askcyber && git -C /home/ubuntu/RAG pull --ff-only >/dev/null 2>&1 && /home/ubuntu/.bun/bin/bun run src/cli.ts sync && /home/ubuntu/.bun/bin/bun run src/cli.ts publish >> /home/ubuntu/askcyber/data/cron.log 2>&1
+PATH=/home/ubuntu/.bun/bin:/usr/local/bin:/usr/bin:/bin
+*/5 * * * * cd /home/ubuntu/askcyber && (BEFORE=$(git rev-parse HEAD) && git pull --ff-only -q && [ "$BEFORE" != "$(git rev-parse HEAD)" ] && bun run src/cli.ts sync && bun run src/cli.ts publish) >> /home/ubuntu/askcyber/data/cron.log 2>&1
 ```
+> - Bun 会自动加载仓库根目录的 `.env`，因此 Cron 中的 `sync` 同样能读到 `SECKB_EMBED_API_KEY` / `SECKB_LLM_API_KEY`；
+> - 内容更新无需重启服务（5 秒内热切新库）；若拉取的提交修改了 `src/`，需执行 `sudo systemctl restart seckb-public` 加载新代码。
 
 ---
 
@@ -266,7 +290,10 @@ sudo systemctl reload caddy
 | 现象 | 原因与处理方式 |
 | :--- | :--- |
 | 启动 `READONLY=1 serve` 报错打不开数据库 | 尚未生成 `./data/public-kb.sqlite`，先运行 `bun run src/cli.ts sync && bun run src/cli.ts publish`。 |
-| `publish` 后显示 `0 public docs / 0 cards` | 检查是否误把 `vaultDir` 写成了 `/home/ubuntu/RAG/Public`（应为 `/home/ubuntu/RAG` 配合 `publicSubdirs: ["Public"]`），并确认 Linux 路径大小写（`RAG` vs `rag`）完全一致。 |
+| `publish` 后显示 `0 public docs / 0 cards` | 检查是否误把 `vaultDir` 写成了 `./kb/Public`（应为 `./kb` 配合 `publicSubdirs: ["Public"]`），确认笔记位于 `kb/Public/<domain>/` 下且目录名大小写为 `Public`。 |
+| 升级后 `READONLY=1 serve` 检索报 `no such column: c.domain` | 旧版 `public-kb.sqlite` 尚无 `domain` 列（只读模式不做迁移）。执行 `bun run src/cli.ts sync && bun run src/cli.ts publish` 重新导出即可（5 秒内自动热切）。 |
+| 笔记被归到了错误的域 | 检查 Frontmatter `seckb_domain`（优先级最高，非法值会被忽略）及所在目录；修正后增量 `sync` 会自动重新处理该文档。 |
+| PR 的 CI「Secret scan kb/Public」失败 | 笔记中出现了私钥头、`AKIA…` 或 `sk-…` 字样。请替换为 `<REDACTED_SECRET>` 等占位符后重新提交。 |
 | 日志出现 `SECKB_EMBED_API_KEY not set` | 未加载到 Embedding Key，检查 `.env` 或 shell 环境变量是否已导出。 |
 | 更换了 Embedding 模型后检索分数异常 | 不同模型的向量空间不兼容，更换 `embedding.model` 后必须执行一次 `bun run src/cli.ts sync --full` 重算全库向量。 |
 | `POST /api/search` 返回 `429` | 触发公网只读模式每 IP 20 req/min 限流；确认 Caddy 已透传 `X-Forwarded-For` 头（Caddy 默认自动透传）。 |

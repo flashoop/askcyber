@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>SecKB — tactic search</title>
+<title>SecKB — security knowledge search</title>
 <style>
   :root { --bg:#0d1117; --panel:#161b22; --border:#30363d; --fg:#e6edf3; --mut:#8b949e; --acc:#2f81f7; --ok:#3fb950; }
   * { box-sizing:border-box; }
@@ -14,7 +14,9 @@
   main { max-width:900px; margin:0 auto; padding:20px 24px 60px; }
   #q { width:100%; padding:12px 14px; font:inherit; background:var(--panel); border:1px solid var(--border); border-radius:8px; color:var(--fg); }
   #q:focus { outline:none; border-color:var(--acc); }
-  #pills { display:flex; flex-wrap:wrap; gap:6px; margin:12px 0; }
+  #pills, #domains { display:flex; flex-wrap:wrap; gap:6px; margin:12px 0; }
+  .badge { padding:0 6px; border-radius:4px; font-size:11px; color:#fff; }
+  .redteam { background:#da3633; } .blueteam { background:#1f6feb; } .compliance { background:#8957e5; }
   .pill { padding:4px 10px; border:1px solid var(--border); border-radius:999px; font-size:12px; color:var(--mut); cursor:pointer; background:none; }
   .pill.on { background:var(--acc); border-color:var(--acc); color:#fff; }
   .card { background:var(--panel); border:1px solid var(--border); border-radius:8px; padding:14px 16px; margin:10px 0; }
@@ -31,30 +33,45 @@
 </head>
 <body>
 <header>
-  <h1>⚡ SecKB — offensive tactic search</h1>
+  <h1>⚡ SecKB — redteam · blueteam · compliance</h1>
   <div id="stats">loading…</div>
 </header>
 <main>
-  <input id="q" placeholder="e.g. rbash escape no vi / PostgreSQL COPY FROM PROGRAM / 9.13.4 traversal" autofocus>
+  <div id="domains"></div>
+  <input id="q" placeholder="e.g. rbash escape no vi / sshd hardening baseline / ISO 27001 logging evidence" autofocus>
   <div id="pills"></div>
   <div id="results"><div class="empty">Type a query and press Enter.</div></div>
 </main>
 <script>
-const PHASES = ["recon","foothold","auth_bypass","lateral","privesc","evasion","concept"];
-let phase = null;
+const PHASES = {
+  redteam: ["recon","foothold","auth_bypass","lateral","privesc","evasion"],
+  blueteam: ["hardening","detection","response"],
+  compliance: ["control","audit_evidence"],
+};
+let phase = null, domain = null;
 const $ = (s) => document.querySelector(s);
 
 fetch("/api/stats").then(r=>r.json()).then(s=>{
-  $("#stats").textContent = `${s.cards} cards · ${s.docs.active} active / ${s.docs.draft} draft / ${s.docs.skipped} skipped · avg score ${s.avgScore}${s.readonly?" · public":""}`;
+  const d = s.domains||{};
+  $("#stats").textContent = `${s.cards} cards (redteam ${d.redteam||0} · blueteam ${d.blueteam||0} · compliance ${d.compliance||0}) · ${s.docs.active} active / ${s.docs.draft} draft / ${s.docs.skipped} skipped · avg score ${s.avgScore}${s.readonly?" · public":""}`;
 });
 
-const pills = $("#pills");
-PHASES.forEach(p=>{
-  const b = document.createElement("button");
-  b.className = "pill"; b.textContent = p;
-  b.onclick = () => { phase = phase===p?null:p; [...pills.children].forEach(x=>x.classList.toggle("on", x.textContent===phase)); run(); };
-  pills.appendChild(b);
-});
+function pillRow(el, items, isOn, pick){
+  el.innerHTML = "";
+  items.forEach(([label,val])=>{
+    const b = document.createElement("button");
+    b.className = "pill"+(isOn(val)?" on":""); b.textContent = label;
+    b.onclick = () => pick(val);
+    el.appendChild(b);
+  });
+}
+function renderPills(){
+  pillRow($("#domains"), [["All",null],...Object.keys(PHASES).map(d=>[d,d])], v=>v===domain,
+    v=>{ domain=v; if(phase && !(domain? PHASES[domain] : Object.values(PHASES).flat()).includes(phase)) phase=null; renderPills(); run(); });
+  const ph = [...(domain? PHASES[domain] : Object.values(PHASES).flat()), "concept"];
+  pillRow($("#pills"), ph.map(p=>[p,p]), v=>v===phase, v=>{ phase = phase===v?null:v; renderPills(); run(); });
+}
+renderPills();
 
 const esc = (s)=>String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 
@@ -62,7 +79,7 @@ async function run(){
   const query = $("#q").value.trim();
   if(!query){ $("#results").innerHTML='<div class="empty">Type a query and press Enter.</div>'; return; }
   $("#results").innerHTML='<div class="empty">searching…</div>';
-  const res = await fetch("/api/search",{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify({query,phase:phase||undefined,topK:10})});
+  const res = await fetch("/api/search",{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify({query,phase:phase||undefined,domain:domain||undefined,topK:10})});
   if(!res.ok){ $("#results").innerHTML='<div class="empty">error '+res.status+'</div>'; return; }
   const {results} = await res.json();
   if(!results.length){ $("#results").innerHTML='<div class="empty">no hits</div>'; return; }
@@ -71,7 +88,7 @@ async function run(){
 
 function card(c){
   const cmds = (c.commands||[]).map(x=>`<pre><button onclick="navigator.clipboard.writeText(this.nextSibling.textContent);this.textContent='✓'">copy</button><code>${esc(x)}</code></pre>`).join("");
-  const meta = [`<span class="ph">${esc(c.phase)}</span>`, c.ports.length?`:${c.ports.join(",")}`:"", esc((c.services||[]).join(" ")), esc(c.docPath)].filter(Boolean).join(" · ");
+  const meta = [`<span class="badge ${esc(c.domain)}">${esc(c.domain)}</span>`, `<span class="ph">${esc(c.phase)}</span>`, c.ports.length?`:${c.ports.join(",")}`:"", esc((c.services||[]).join(" ")), esc(c.docPath)].filter(Boolean).join(" · ");
   return `<div class="card" data-id="${esc(c.id)}">
     <h3 onclick="expand(this)">${esc(c.title)}</h3>
     <div class="meta">${meta} · score ${c.score}</div>

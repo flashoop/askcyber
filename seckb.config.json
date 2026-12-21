@@ -1,5 +1,5 @@
 {
-  "vaultDir": "/home/ubuntu/RAG",
+  "vaultDir": "./kb",
   "dataDir": "./data",
   "textbookSubdirs": ["Books"],
   "publicSubdirs": ["Public"],

@@ -3,7 +3,7 @@ import { Hono } from "hono";
 import { z } from "zod";
 import { statSync } from "node:fs";
 import { Database } from "bun:sqlite";
-import { loadConfig, type Config } from "./clean.ts";
+import { loadConfig, DOMAINS, type Config } from "./clean.ts";
 import { openDb, search, getCard, stats, makeEmbedder, type Embedder } from "./db.ts";
 
 export interface ServerOpts { config?: Config; embedder?: Embedder | null; readonly?: boolean; dbPath?: string; port?: number; }
@@ -11,6 +11,7 @@ export interface ServerOpts { config?: Config; embedder?: Embedder | null; reado
 const SearchBody = z.object({
   query: z.string().min(1).max(300),
   phase: z.string().max(20).optional(),
+  domain: z.enum(DOMAINS).optional(),
   topK: z.number().int().min(1).max(15).optional(),
 });
 
@@ -82,13 +83,13 @@ export function startServer(opts: ServerOpts = {}) {
     try { json = JSON.parse(raw || "{}"); } catch { return c.json({ error: "malformed JSON" }, 400); }
     const parsed = SearchBody.safeParse(json);
     if (!parsed.success) return c.json({ error: "invalid", detail: parsed.error.issues }, 400);
-    const { query, phase, topK } = parsed.data;
+    const { query, phase, domain, topK } = parsed.data;
     const vec = await embedQuery(query);
-    const results = search(currentDb(), query, vec, { topK, phase, onlyPublic: readonly }).map((h) => ({
-      id: h.id, score: h.score, phase: h.phase, title: h.title, summary: h.summary,
+    const results = search(currentDb(), query, vec, { topK, phase, domain, onlyPublic: readonly }).map((h) => ({
+      id: h.id, score: h.score, domain: h.domain, phase: h.phase, title: h.title, summary: h.summary,
       triggers: h.triggers, commands: h.commands.slice(0, 3), ports: h.ports, services: h.services, docPath: h.docPath,
     }));
-    return c.json({ query, count: results.length, results });
+    return c.json({ query, domain: domain ?? null, count: results.length, results });
   });
 
   app.get("/api/cards/:id", (c) => {

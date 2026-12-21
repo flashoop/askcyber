@@ -2,7 +2,7 @@
 import { Database } from "bun:sqlite";
 import * as sqliteVec from "sqlite-vec";
 import { existsSync, renameSync, rmSync } from "node:fs";
-import type { Config, ProcessedDoc } from "./clean.ts";
+import type { Config, Domain, ProcessedDoc } from "./clean.ts";
 import { scanVault, slugify } from "./clean.ts";
 import { CardSchema, distillDoc, saveDistilled, removeDistilled, type Card, type DistillMode } from "./distill.ts";
 
@@ -64,20 +64,23 @@ export function makeEmbedder(config: Config): Embedder {
   return makeLocalEmbedder(config.embedding.dimensions);
 }
 
+// Last column on both tables so `SELECT *` lines up for fresh and ALTER-migrated DBs alike.
+const DOMAIN_COL = "domain TEXT NOT NULL DEFAULT 'redteam' CHECK (domain IN ('redteam','blueteam','compliance'))";
+
 function schemaSql(dim: number, prefix = ""): string {
   return `
 CREATE TABLE IF NOT EXISTS ${prefix}docs (
   path TEXT PRIMARY KEY, sha256 TEXT NOT NULL,
   visibility TEXT NOT NULL CHECK (visibility IN ('personal','public')),
   status TEXT NOT NULL CHECK (status IN ('active','draft','skipped')),
-  score INTEGER NOT NULL, broken_media INTEGER NOT NULL DEFAULT 0, updated_at INTEGER NOT NULL);
+  score INTEGER NOT NULL, broken_media INTEGER NOT NULL DEFAULT 0, updated_at INTEGER NOT NULL, ${DOMAIN_COL});
 CREATE TABLE IF NOT EXISTS ${prefix}cards (
   id TEXT PRIMARY KEY,
   doc_path TEXT NOT NULL REFERENCES docs(path) ON DELETE CASCADE,
   visibility TEXT NOT NULL CHECK (visibility IN ('personal','public')),
   phase TEXT NOT NULL, title TEXT NOT NULL, summary TEXT NOT NULL,
   body_json TEXT NOT NULL, raw_excerpt TEXT NOT NULL DEFAULT '',
-  search_text TEXT NOT NULL, score INTEGER NOT NULL);
+  search_text TEXT NOT NULL, score INTEGER NOT NULL, ${DOMAIN_COL});
 CREATE VIRTUAL TABLE IF NOT EXISTS ${prefix}cards_fts USING fts5(
   id UNINDEXED, title, summary, search_text, tokenize = "unicode61 tokenchars '-._/:'");
 CREATE VIRTUAL TABLE IF NOT EXISTS ${prefix}cards_vec USING vec0(
@@ -91,6 +94,9 @@ export function openDb(path: string, config: Config, opts: { readonly?: boolean 
     db.run("PRAGMA journal_mode = WAL;");
     db.run("PRAGMA foreign_keys = ON;");
     db.run(schemaSql(config.embedding.dimensions));
+    for (const t of ["docs", "cards"]) { // migrate pre-domain DBs in place (existing rows become redteam)
+      if (!(db.query(`PRAGMA table_info(${t})`).all() as { name: string }[]).some((c) => c.name === "domain")) db.run(`ALTER TABLE ${t} ADD COLUMN ${DOMAIN_COL}`);
+    }
   }
   return db;
 }
@@ -112,14 +118,14 @@ function upsertDoc(db: Database, doc: ProcessedDoc, cards: Card[], vecs: Float32
     }
     db.run("DELETE FROM cards WHERE doc_path = ?", [doc.relPath]);
     db.run(
-      "INSERT INTO docs (path,sha256,visibility,status,score,broken_media,updated_at) VALUES (?,?,?,?,?,?,?) " +
-      "ON CONFLICT(path) DO UPDATE SET sha256=excluded.sha256,visibility=excluded.visibility,status=excluded.status,score=excluded.score,broken_media=excluded.broken_media,updated_at=excluded.updated_at",
-      [doc.relPath, doc.sha256, doc.visibility, doc.status, doc.score, doc.brokenMedia, Date.now()]);
+      "INSERT INTO docs (path,sha256,visibility,status,score,broken_media,updated_at,domain) VALUES (?,?,?,?,?,?,?,?) " +
+      "ON CONFLICT(path) DO UPDATE SET sha256=excluded.sha256,visibility=excluded.visibility,status=excluded.status,score=excluded.score,broken_media=excluded.broken_media,updated_at=excluded.updated_at,domain=excluded.domain",
+      [doc.relPath, doc.sha256, doc.visibility, doc.status, doc.score, doc.brokenMedia, Date.now(), doc.domain]);
     cards.forEach((c, i) => {
       const st = searchText(c);
       const { rawExcerpt, ...slim } = c; // keep the excerpt only in the raw_excerpt column, never in body_json
-      db.run("INSERT INTO cards (id,doc_path,visibility,phase,title,summary,body_json,raw_excerpt,search_text,score) VALUES (?,?,?,?,?,?,?,?,?,?)",
-        [c.id, doc.relPath, c.visibility, c.phase, c.title, c.summary, JSON.stringify(slim), rawExcerpt, st, c.score]);
+      db.run("INSERT INTO cards (id,doc_path,visibility,phase,title,summary,body_json,raw_excerpt,search_text,score,domain) VALUES (?,?,?,?,?,?,?,?,?,?,?)",
+        [c.id, doc.relPath, c.visibility, c.phase, c.title, c.summary, JSON.stringify(slim), rawExcerpt, st, c.score, c.domain]);
       db.run("INSERT INTO cards_fts (id,title,summary,search_text) VALUES (?,?,?,?)", // bigrams in FTS only; display fields stay clean
         [c.id, expandCjkBigrams(c.title), expandCjkBigrams(c.summary), expandCjkBigrams(st)]);
       db.run("INSERT INTO cards_vec (id,embedding) VALUES (?,?)", [c.id, vecs[i]]);
@@ -151,8 +157,8 @@ export async function syncVault(
 
   for (const doc of docs) {
     if (doc.status === "draft") res.drafts++;
-    const prior = db.query("SELECT sha256, visibility FROM docs WHERE path = ?").get(doc.relPath) as { sha256: string; visibility: string } | null;
-    if (!opts.full && prior && prior.sha256 === doc.sha256 && prior.visibility === doc.visibility) { res.skipped++; continue; }
+    const prior = db.query("SELECT sha256, visibility, domain FROM docs WHERE path = ?").get(doc.relPath) as { sha256: string; visibility: string; domain: string } | null;
+    if (!opts.full && prior && prior.sha256 === doc.sha256 && prior.visibility === doc.visibility && prior.domain === doc.domain) { res.skipped++; continue; }
 
     const cards = await distillDoc(doc, config, opts.mode);
     let vecs: Float32Array[] = [];
@@ -184,19 +190,20 @@ export function ftsQuery(query: string): string {
   return toks.map((t) => `"${t}"`).join(" OR ");
 }
 
-export interface SearchOpts { topK?: number; phase?: string; onlyPublic?: boolean; }
-export interface Hit { id: string; score: number; phase: string; title: string; summary: string; triggers: string[]; commands: string[]; ports: number[]; services: string[]; docPath: string; }
+export interface SearchOpts { topK?: number; phase?: string; domain?: Domain; onlyPublic?: boolean; }
+export interface Hit { id: string; score: number; domain: Domain; phase: string; title: string; summary: string; triggers: string[]; commands: string[]; ports: number[]; services: string[]; docPath: string; }
 
 export function search(db: Database, query: string, queryVec: Float32Array | null, opts: SearchOpts = {}): Hit[] {
   const topK = Math.min(15, Math.max(1, opts.topK ?? 5));
   const fused = new Map<string, number>();
   const bump = (id: string, rank: number) => fused.set(id, (fused.get(id) ?? 0) + 1 / (60 + rank));
+  const dom = opts.domain ? " AND c.domain = ?" : "", domArg = opts.domain ? [opts.domain] : [];
 
-  try {
+  try { // domain filter inside the FTS leg too, so a small domain isn't crowded out of the top 20
     const rows = db.query(
       "SELECT f.id AS id FROM cards_fts f JOIN cards c ON c.id = f.id JOIN docs d ON d.path = c.doc_path " +
-      "WHERE cards_fts MATCH ? AND d.status = 'active' ORDER BY bm25(cards_fts) LIMIT 20"
-    ).all(ftsQuery(query)) as { id: string }[];
+      `WHERE cards_fts MATCH ? AND d.status = 'active'${dom} ORDER BY bm25(cards_fts) LIMIT 20`
+    ).all(ftsQuery(query), ...domArg) as { id: string }[];
     rows.forEach((r, i) => bump(r.id, i + 1));
   } catch (e) { console.error("fts error:", (e as Error).message); }
 
@@ -210,15 +217,15 @@ export function search(db: Database, query: string, queryVec: Float32Array | nul
   const ph = opts.phase ? " AND c.phase = ?" : "";
   const pub = opts.onlyPublic ? " AND c.visibility = 'public'" : "";
   const rows = db.query(
-    `SELECT c.id, c.body_json, c.score FROM cards c JOIN docs d ON d.path = c.doc_path ` +
-    `WHERE c.id IN (${ids.map(() => "?").join(",")}) AND d.status = 'active'${pub}${ph}`
-  ).all(...ids, ...(opts.phase ? [opts.phase] : [])) as { id: string; body_json: string; score: number }[];
+    `SELECT c.id, c.body_json, c.score, c.domain FROM cards c JOIN docs d ON d.path = c.doc_path ` +
+    `WHERE c.id IN (${ids.map(() => "?").join(",")}) AND d.status = 'active'${pub}${ph}${dom}`
+  ).all(...ids, ...(opts.phase ? [opts.phase] : []), ...domArg) as { id: string; body_json: string; score: number; domain: Domain }[];
 
   return rows
     .map((r) => {
       const c = JSON.parse(r.body_json) as Card;
       const s = (fused.get(r.id) ?? 0) + 0.001 * (r.score / 100);
-      return { hit: { id: c.id, score: +s.toFixed(6), phase: c.phase, title: c.title, summary: c.summary, triggers: c.triggers, commands: c.commands, ports: c.ports, services: c.services, docPath: c.docPath }, s };
+      return { hit: { id: c.id, score: +s.toFixed(6), domain: r.domain, phase: c.phase, title: c.title, summary: c.summary, triggers: c.triggers, commands: c.commands, ports: c.ports, services: c.services, docPath: c.docPath }, s };
     })
     .sort((a, b) => b.s - a.s)
     .slice(0, topK)
@@ -228,23 +235,26 @@ export function search(db: Database, query: string, queryVec: Float32Array | nul
 // readonly enforces public-only + active via the docs join, and strips rawExcerpt.
 export function getCard(db: Database, id: string, readonly: boolean): any {
   const row = db.query(
-    "SELECT c.body_json, c.raw_excerpt FROM cards c JOIN docs d ON d.path = c.doc_path " +
+    "SELECT c.body_json, c.raw_excerpt, c.domain FROM cards c JOIN docs d ON d.path = c.doc_path " +
     "WHERE c.id = ? AND d.status = 'active'" + (readonly ? " AND c.visibility = 'public'" : "")
-  ).get(id) as { body_json: string; raw_excerpt: string } | null;
+  ).get(id) as { body_json: string; raw_excerpt: string; domain: Domain } | null;
   if (!row) return null;
   const card = JSON.parse(row.body_json);
+  card.domain = row.domain; // column is authoritative (ALTER-migrated rows predate domain in body_json)
   card.rawExcerpt = readonly ? "" : row.raw_excerpt;
   return card;
 }
 
-export interface Stats { readonly: boolean; docs: { active: number; draft: number; skipped: number }; cards: number; avgScore: number; brokenMedia: number; lists?: { drafts: string[]; skipped: string[]; lowScore: string[] }; }
+export interface Stats { readonly: boolean; docs: { active: number; draft: number; skipped: number }; cards: number; domains: Record<Domain, number>; avgScore: number; brokenMedia: number; lists?: { drafts: string[]; skipped: string[]; lowScore: string[] }; }
 
 export function stats(db: Database, readonly: boolean): Stats {
   const by = (s: string) => (db.query("SELECT COUNT(*) n FROM docs WHERE status = ?").get(s) as { n: number }).n;
   const cards = (db.query("SELECT COUNT(*) n FROM cards").get() as { n: number }).n;
   const avg = (db.query("SELECT AVG(score) a FROM docs WHERE status = 'active'").get() as { a: number | null }).a ?? 0;
   const bm = (db.query("SELECT COALESCE(SUM(broken_media),0) s FROM docs").get() as { s: number }).s;
-  const out: Stats = { readonly, docs: { active: by("active"), draft: by("draft"), skipped: by("skipped") }, cards, avgScore: Math.round(avg), brokenMedia: bm };
+  const domains: Record<Domain, number> = { redteam: 0, blueteam: 0, compliance: 0 }; // active cards per domain
+  for (const r of db.query("SELECT c.domain, COUNT(*) n FROM cards c JOIN docs d ON d.path = c.doc_path WHERE d.status = 'active' GROUP BY c.domain").all() as { domain: Domain; n: number }[]) domains[r.domain] = r.n;
+  const out: Stats = { readonly, docs: { active: by("active"), draft: by("draft"), skipped: by("skipped") }, cards, domains, avgScore: Math.round(avg), brokenMedia: bm };
   if (!readonly) {
     const col = (sql: string, ...a: any[]) => (db.query(sql).all(...a) as { path: string }[]).map((r) => r.path);
     out.lists = {
@@ -265,7 +275,7 @@ export function exportPublicDb(db: Database, outPath: string, dim: number): void
     db.run(schemaSql(dim, "pub."));
     const where = "status = 'active' AND visibility = 'public'";
     db.run(`INSERT INTO pub.docs SELECT * FROM docs WHERE ${where}`);
-    db.run(`INSERT INTO pub.cards SELECT id,doc_path,visibility,phase,title,summary,body_json,'',search_text,score FROM cards WHERE doc_path IN (SELECT path FROM docs WHERE ${where})`);
+    db.run(`INSERT INTO pub.cards SELECT id,doc_path,visibility,phase,title,summary,body_json,'',search_text,score,domain FROM cards WHERE doc_path IN (SELECT path FROM docs WHERE ${where})`);
     db.run(`INSERT INTO pub.cards_fts (id,title,summary,search_text) SELECT id,title,summary,search_text FROM cards_fts WHERE id IN (SELECT id FROM pub.cards)`);
     db.run(`INSERT INTO pub.cards_vec (id,embedding) SELECT id,embedding FROM cards_vec WHERE id IN (SELECT id FROM pub.cards)`);
   } finally {

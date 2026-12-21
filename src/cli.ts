@@ -17,7 +17,7 @@ switch (cmd) {
       total: docs.length,
       active: by("active"), draft: by("draft"), skipped: by("skipped"),
       avgScore: Math.round(docs.filter((d) => d.status === "active").reduce((a, d) => a + d.score, 0) / (by("active") || 1)),
-      docs: docs.map((d) => ({ path: d.relPath, status: d.status, kind: d.kind, visibility: d.visibility, score: d.score, brokenMedia: d.brokenMedia, tags: d.tags })),
+      docs: docs.map((d) => ({ path: d.relPath, status: d.status, kind: d.kind, visibility: d.visibility, domain: d.domain, score: d.score, brokenMedia: d.brokenMedia, tags: d.tags })),
     };
     writeFileSync(config.dataDir + "/quality-report.json", JSON.stringify(report, null, 2));
     console.log(`audit: ${report.total} docs — active=${report.active} draft=${report.draft} skipped=${report.skipped} avgScore=${report.avgScore}`);
@@ -40,7 +40,7 @@ switch (cmd) {
     let vec: Float32Array | null = null;
     vec = new Float32Array((await makeEmbedder(config)([q]))[0]);
     for (const h of search(db, q, vec, { topK: 10 })) {
-      console.log(`\n[${h.phase}] ${h.title}  (score ${h.score})  ${h.docPath}`);
+      console.log(`\n[${h.domain}/${h.phase}] ${h.title}  (score ${h.score})  ${h.docPath}`);
       console.log(`  ${h.summary}`);
       h.commands.slice(0, 3).forEach((c) => console.log(`  $ ${c}`));
     }
@@ -55,7 +55,7 @@ switch (cmd) {
     db.close();
     const pub = openDb(config.publish.publicDbPath, config, { readonly: true });
     const s = stats(pub, true);
-    console.log(`published ${config.publish.publicDbPath} — exported ${s.docs.active} public docs / ${s.cards} cards (rawExcerpt stripped). Running READONLY=1 server hot-reloads within 5s.`);
+    console.log(`published ${config.publish.publicDbPath} — exported ${s.docs.active} public docs / ${s.cards} cards ${JSON.stringify(s.domains)} (rawExcerpt stripped). Running READONLY=1 server hot-reloads within 5s.`);
     break;
   }
   case "eval":
