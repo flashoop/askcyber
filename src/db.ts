@@ -29,13 +29,23 @@ export function makeApiEmbedder(config: Config): Embedder {
   };
 }
 
+// unicode61 keeps a CJK run as ONE token, so "软连接" can't match "通过软连接提权". Append each run's
+// 2-char bigrams (index + query + local embedder) so Chinese sub-words match. ASCII is untouched.
+export function expandCjkBigrams(text: string): string {
+  return text.replace(/[\u4e00-\u9fff]{2,}/g, (run) => {
+    const grams: string[] = [];
+    for (let i = 0; i < run.length - 1; i++) grams.push(run.slice(i, i + 2));
+    return `${run} ${grams.join(" ")}`;
+  });
+}
+
 // Deterministic offline fallback (hashed bag-of-tokens): lets `sync`/`eval` run at $0 with no key.
 // Weak semantics — FTS5 carries recall — but keeps the vector leg consistent across doc & query time.
 export function makeLocalEmbedder(dim: number): Embedder {
   return async (texts) =>
     texts.map((t) => {
       const v = new Array(dim).fill(0);
-      for (const tok of t.toLowerCase().split(/[^a-z0-9\u4e00-\u9fff]+/)) {
+      for (const tok of expandCjkBigrams(t).toLowerCase().split(/[^a-z0-9\u4e00-\u9fff]+/)) {
         if (!tok) continue;
         let h = 2166136261;
         for (let i = 0; i < tok.length; i++) { h ^= tok.charCodeAt(i); h = Math.imul(h, 16777619); }
@@ -110,7 +120,8 @@ function upsertDoc(db: Database, doc: ProcessedDoc, cards: Card[], vecs: Float32
       const { rawExcerpt, ...slim } = c; // keep the excerpt only in the raw_excerpt column, never in body_json
       db.run("INSERT INTO cards (id,doc_path,visibility,phase,title,summary,body_json,raw_excerpt,search_text,score) VALUES (?,?,?,?,?,?,?,?,?,?)",
         [c.id, doc.relPath, c.visibility, c.phase, c.title, c.summary, JSON.stringify(slim), rawExcerpt, st, c.score]);
-      db.run("INSERT INTO cards_fts (id,title,summary,search_text) VALUES (?,?,?,?)", [c.id, c.title, c.summary, st]);
+      db.run("INSERT INTO cards_fts (id,title,summary,search_text) VALUES (?,?,?,?)", // bigrams in FTS only; display fields stay clean
+        [c.id, expandCjkBigrams(c.title), expandCjkBigrams(c.summary), expandCjkBigrams(st)]);
       db.run("INSERT INTO cards_vec (id,embedding) VALUES (?,?)", [c.id, vecs[i]]);
     });
   });
@@ -167,7 +178,8 @@ export async function syncVault(
 
 // Sanitize a free-text query into a safe FTS5 OR-of-quoted-tokens expression.
 export function ftsQuery(query: string): string {
-  const toks = query.split(/\s+/).map((t) => t.replace(/"/g, "")).filter((t) => t.length > 0 && /[A-Za-z0-9\u4e00-\u9fff]/.test(t));
+  const toks = [...new Set(expandCjkBigrams(query).split(/\s+/).map((t) => t.replace(/"/g, "")))]
+    .filter((t) => t.length > 0 && /[A-Za-z0-9\u4e00-\u9fff]/.test(t));
   if (!toks.length) return '""';
   return toks.map((t) => `"${t}"`).join(" OR ");
 }

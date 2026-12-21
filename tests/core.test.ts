@@ -4,7 +4,7 @@ import { mkdtempSync, mkdirSync, writeFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { cleanMarkdown, redact, processDoc, scanVault, slugify, normalizeTag, type Config } from "../src/clean.ts";
-import { openDb, syncVault, search, deleteDoc, exportPublicDb, stats, ftsQuery, getCard, type Embedder } from "../src/db.ts";
+import { openDb, syncVault, search, deleteDoc, exportPublicDb, stats, ftsQuery, getCard, expandCjkBigrams, type Embedder } from "../src/db.ts";
 import { computeMetrics } from "../src/eval.ts";
 import { startServer } from "../src/server.ts";
 
@@ -283,4 +283,34 @@ test("GET /api/cards/:id returns 404 for personal cards in readonly mode", async
   expect(await get(personalId)).toBe(404); // personal never leaks by id
   expect(await get(publicId)).toBe(200);   // public still reachable
   srv.stop(true);
+});
+
+// ---- 17. CJK bigrams: Chinese sub-words hit via pure FTS5; display text stays clean ----
+test("CJK bigrams: continuous Chinese substrings match in FTS5, display fields unexpanded", async () => {
+  expect(expandCjkBigrams("通过软连接提权 rbash 9.13.4")).toBe("通过软连接提权 通过 过软 软连 连接 接提 提权 rbash 9.13.4");
+  expect(expandCjkBigrams("ident-user-enum 113 curl -X POST")).toBe("ident-user-enum 113 curl -X POST"); // ASCII untouched
+  expect(ftsQuery('curl -X POST "9.13.4 /etc/passwd')).toBe('"curl" OR "-X" OR "POST" OR "9.13.4" OR "/etc/passwd"');
+
+  const vdir = mkdtempSync(join(tmpdir(), "seckb-cjk-"));
+  writeFileSync(join(vdir, "Cassios 提权笔记.md"), [
+    "# 通过软连接提权",
+    "sudoedit 通过软连接提权读取 root 文件，先利用目录遍历读取配置拿到凭据。",
+    "```", "sudoedit /var/www/../../etc/shadow", "curl -X POST http://target/api", "```",
+  ].join("\n"));
+  const cfg: Config = { ...config, vaultDir: vdir, dataDir: join(vdir, "data") };
+  mkdirSync(cfg.dataDir, { recursive: true });
+  const db = openDb(":memory:", cfg);
+  await syncVault(db, cfg, { embedder: stub, mode: "heuristic" });
+  for (const q of ["软连接", "目录遍历"]) {
+    const hits = search(db, q, null); // queryVec = null -> FTS5 alone must find it
+    expect(hits.length).toBeGreaterThan(0);
+    expect(hits[0].docPath).toContain("Cassios");
+    for (const h of hits) {
+      expect(h.title).not.toContain("软连 连接");
+      expect(h.summary).not.toContain("目录 录遍");
+    }
+  }
+  expect(search(db, 'curl -X POST "9.13.4 /etc/passwd', null)[0]?.docPath).toContain("Cassios"); // ASCII path intact
+  db.close();
+  rmSync(vdir, { recursive: true, force: true });
 });
