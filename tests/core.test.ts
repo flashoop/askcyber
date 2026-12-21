@@ -6,6 +6,7 @@ import { join } from "node:path";
 import { cleanMarkdown, redact, processDoc, scanVault, slugify, normalizeTag, type Config } from "../src/clean.ts";
 import { openDb, syncVault, search, deleteDoc, exportPublicDb, stats, ftsQuery, getCard, expandCjkBigrams, type Embedder } from "../src/db.ts";
 import { computeMetrics } from "../src/eval.ts";
+import { distillDoc } from "../src/distill.ts";
 import { startServer } from "../src/server.ts";
 
 // ---- deterministic stub embedder ($0) ----
@@ -313,4 +314,51 @@ test("CJK bigrams: continuous Chinese substrings match in FTS5, display fields u
   expect(search(db, 'curl -X POST "9.13.4 /etc/passwd', null)[0]?.docPath).toContain("Cassios"); // ASCII path intact
   db.close();
   rmSync(vdir, { recursive: true, force: true });
+});
+
+// ---- 18. LLM distill over OpenCode Go's Anthropic Messages route (local mock, $0) ----
+test("LLM distill: Messages request shape + headers, tolerant JSON parse, refusal -> heuristic", async () => {
+  const seen: { path: string; headers: Record<string, string>; body: any }[] = [];
+  let refuse = false;
+  const mock = Bun.serve({
+    port: 0, hostname: "127.0.0.1",
+    async fetch(req) {
+      seen.push({ path: new URL(req.url).pathname, headers: Object.fromEntries(req.headers), body: await req.json() });
+      if (refuse) return Response.json({ type: "message", content: [], stop_reason: "refusal" });
+      const reply = { cards: [{ phase: "privesc", title: "rbash escape via ed", triggers: ["rbash"], ports: [22], services: ["ssh"], tags: [],
+        summary: "Escape rbash with ed, then abuse docker group membership to mount the host root.", commands: ["ed", "!'/bin/sh'"], rawExcerpt: "ed" }] };
+      return Response.json({ type: "message", stop_reason: "end_turn",
+        content: [{ type: "thinking", thinking: "" }, { type: "text", text: "```json\n" + JSON.stringify(reply) + "\n```" }] });
+    },
+  });
+  const prevKey = process.env.SECKB_LLM_API_KEY;
+  process.env.SECKB_LLM_API_KEY = "test-key";
+  try {
+    const cfg: Config = { ...config, llm: { baseUrl: `http://127.0.0.1:${mock.port}/inference/go/anthropic`, model: "deepseek-v4.1-flash" } };
+    const doc = scanVault(cfg).find((d) => d.relPath.includes("Peppo"))!;
+    const cards = await distillDoc(doc, cfg, "llm");
+    expect(cards.map((c) => c.title)).toEqual(["rbash escape via ed"]); // fenced JSON after a thinking block still parses
+
+    const r = seen[0];
+    expect(r.path).toBe("/inference/go/anthropic/v1/messages");
+    expect(r.headers.authorization).toBe("Bearer test-key");
+    expect(r.headers["user-agent"]).toBe("seckb/0.1");
+    expect(r.headers["x-opencode-session"]).toMatch(/^seckb-[0-9a-f]{16}$/);
+    expect(r.body.model).toBe("deepseek-v4.1-flash");
+    expect(r.body.max_tokens).toBeGreaterThan(0);
+    expect(typeof r.body.system).toBe("string");
+    expect(r.body.temperature).toBeUndefined();
+    expect(r.body.response_format).toBeUndefined();
+    expect(r.body.messages).toHaveLength(1);
+    expect(r.body.messages[0].content).not.toMatch(/192\.168\.\d+\.\d+/); // redacted before egress
+
+    refuse = true;
+    const fallback = await distillDoc(doc, cfg, "llm"); // refused twice -> heuristic cards, never zero
+    expect(fallback.length).toBeGreaterThan(0);
+    expect(seen).toHaveLength(3);
+    expect(seen[1].headers["x-opencode-session"]).toBe(seen[2].headers["x-opencode-session"]); // stable across the retry
+  } finally {
+    if (prevKey === undefined) delete process.env.SECKB_LLM_API_KEY; else process.env.SECKB_LLM_API_KEY = prevKey;
+    mock.stop(true);
+  }
 });

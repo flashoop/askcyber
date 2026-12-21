@@ -14,7 +14,7 @@ bun install
 
 ```bash
 export SECKB_EMBED_API_KEY=...   # SiliconFlow (BAAI/bge-m3). Unset -> offline local embedder ($0, weaker recall)
-export SECKB_LLM_API_KEY=...     # DeepSeek. Unset or `sync --heuristic` -> deterministic heuristic distiller ($0)
+export SECKB_LLM_API_KEY=...     # OpenCode Go key (Anthropic Messages route). Unset or `sync --heuristic` -> heuristic distiller ($0)
 ```
 
 Edit `seckb.config.json` to point `vaultDir` at your vault. Secrets are read from env only — never JSON.
@@ -36,7 +36,7 @@ bun test                                    # 100% offline, $0
 - **clean**: `Bun.Glob` scan → frontmatter + folder → `visibility`/`kind`; quality gate (`skipped`/`draft`/`active`)
   + 0–100 score; fence-aware log folding (nmap/hydra/ffuf), `#tag` extraction (never inside code), Obsidian
   wikilink/embed handling, and **pre-egress redaction** of lab IPs (`<ATTACKER_IP>`/`<TARGET_IP>`), PEM keys and tokens.
-- **distill**: writeups → 1–5 atomic tactic cards (LLM JSON mode, else heuristic); textbooks → H2/H3 slices with
+- **distill**: writeups → 1–5 atomic tactic cards (LLM via OpenCode Go's Anthropic Messages route, else heuristic); textbooks → H2/H3 slices with
   breadcrumbs. Every card is validated by `CardSchema` and dumped to `./data/distilled/<slug>.json` for inspection.
 - **db**: one SQLite file — `docs` + `cards` + FTS5 (`tokenchars '-._/:'`) + `vec0` cosine. Incremental sync keyed on
   sha256 (0 API calls when unchanged); deletes cascade through the virtual tables. Search = BM25 ⊕ vector KNN fused

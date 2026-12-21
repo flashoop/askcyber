@@ -184,27 +184,39 @@ export function distillTextbook(doc: ProcessedDoc): Card[] {
 const LLM_SYS =
   "You distill offensive-security CTF/lab writeups into 1-5 atomic, self-contained tactic cards. " +
   "Preserve EXACT ports, software versions, CLI flags, SQL syntax, file paths, and bilingual CN/EN keywords. " +
-  'Reply with JSON only: {"cards":[{"phase","title","triggers":[],"ports":[],"services":[],"tags":[],"summary","commands":[],"rawExcerpt"}]}. ' +
+  'Reply with a single JSON object and nothing else: {"cards":[{"phase","title","triggers":[],"ports":[],"services":[],"tags":[],"summary","commands":[],"rawExcerpt"}]}. ' +
   "phase is one of recon|foothold|auth_bypass|lateral|privesc|evasion|concept.";
 
+// OpenCode Go, Anthropic Messages route: POST {baseUrl}/v1/messages, Bearer auth. Go also requires a
+// custom user agent and a stable per-conversation x-opencode-session (one conversation per doc).
 async function callLLM(doc: ProcessedDoc, config: Config, key: string): Promise<Card[]> {
-  const res = await fetch(config.llm.baseUrl.replace(/\/$/, "") + "/chat/completions", {
+  const res = await fetch(config.llm.baseUrl.replace(/\/$/, "") + "/v1/messages", {
     method: "POST",
-    headers: { "content-type": "application/json", authorization: `Bearer ${key}` },
+    headers: {
+      "content-type": "application/json",
+      authorization: `Bearer ${key}`,
+      "anthropic-version": "2023-06-01",
+      "user-agent": "seckb/0.1",
+      "x-opencode-session": `seckb-${doc.sha256.slice(0, 16)}`,
+    },
+    signal: AbortSignal.timeout(300_000),
     body: JSON.stringify({
       model: config.llm.model,
-      response_format: { type: "json_object" },
-      temperature: 0.1,
-      messages: [
-        { role: "system", content: LLM_SYS },
-        { role: "user", content: `File: ${doc.relPath}\nChain hints: ${doc.chainHints.join(" | ")}\nTags: ${doc.tags.join(", ")}\n\n${doc.cleaned.slice(0, 12000)}` },
-      ],
+      max_tokens: 16000,
+      system: LLM_SYS,
+      messages: [{ role: "user", content: `File: ${doc.relPath}\nChain hints: ${doc.chainHints.join(" | ")}\nTags: ${doc.tags.join(", ")}\n\n${doc.cleaned.slice(0, 12000)}` }],
     }),
   });
-  if (!res.ok) throw new Error(`LLM ${res.status}`);
+  if (!res.ok) throw new Error(`LLM ${res.status}: ${(await res.text()).slice(0, 200)}`);
   const data = (await res.json()) as any;
-  const parsed = JSON.parse(data.choices[0].message.content);
+  if (data.stop_reason === "refusal") throw new Error("LLM refused");
+  // No JSON mode on Messages: join the text blocks (skipping thinking) and take the outermost {...}.
+  const text = (data.content ?? []).filter((b: any) => b.type === "text").map((b: any) => b.text).join("");
+  const s = text.indexOf("{"), e = text.lastIndexOf("}");
+  if (s < 0 || e <= s) throw new Error(`no JSON in LLM reply (stop_reason=${data.stop_reason})`);
+  const parsed = JSON.parse(text.slice(s, e + 1));
   const raw: any[] = parsed.cards ?? parsed.tactics ?? [];
+  if (!raw.length) throw new Error("LLM returned no cards");
   return raw.slice(0, 5).map((c, i) =>
     CardSchema.parse({
       id: `${doc.slug}#${i}`,

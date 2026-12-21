@@ -40,8 +40,8 @@ bun run typecheck     # TypeScript 类型检查
     "dimensions": 1024
   },
   "llm": {
-    "baseUrl": "https://api.deepseek.com/v1",
-    "model": "deepseek-chat"
+    "baseUrl": "https://opencode.ai/inference/go/anthropic",
+    "model": "deepseek-v4.1-flash"
   },
   "publish": {
     "publicDbPath": "./data/public-kb.sqlite"
@@ -96,8 +96,10 @@ seckb_visibility: public     # 显式标记允许导出到公网只读库（pers
 # 1. 云端 Embedding API Key（推荐 SiliconFlow 的 BAAI/bge-m3）
 SECKB_EMBED_API_KEY="sk-your-siliconflow-key"
 
-# 2. 云端 LLM 蒸馏 API Key（推荐 DeepSeek deepseek-chat，几百篇总费用约 ¥1~¥5）
-SECKB_LLM_API_KEY="sk-your-deepseek-key"
+# 2. 云端 LLM 蒸馏 API Key：OpenCode Go 订阅的 API Key。请求走 Anthropic Messages 兼容接口
+#    https://opencode.ai/inference/go/anthropic/v1/messages，默认模型 deepseek-v4.1-flash
+#    （其原生接口为 chat-completions，由 OpenCode Console 自动转换到 Messages 格式）
+SECKB_LLM_API_KEY="your-opencode-go-key"
 
 # 3. 可选：服务监听端口（默认 4200）
 PORT=4200
