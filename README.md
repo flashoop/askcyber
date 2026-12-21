@@ -1,7 +1,26 @@
-# SecKB: open security knowledge base (redteam · blueteam · compliance)
+# AskCyber — Open Security Knowledge Base (BlueTeam · Compliance · RedTeam)
 
-Ultra-minimal knowledge base over Markdown notes, in one repo with three domains. The notes live in
-`kb/`. The indexer only reads them and writes all output to `./data/`. Built on Bun + `hono` + `zod` + `sqlite-vec` only.
+> Minimalist open-source security knowledge base & distillation engine for **Blue Team hardening**, **Compliance**, and **personal Red Team notes** — built for both human lookup and AI Agent search.
+
+**AskCyber** is an ultra-minimal, open-source 3-domain security knowledge base and distillation engine focused on **Blue Team hardening & detection**, **Compliance controls & audit evidence**, and **personal Red Team knowledge management**. Built in ~1,100 lines of pure TypeScript on top of single-file SQLite (`bun:sqlite` + `hono` + `zod` + `sqlite-vec`), it serves **both human security practitioners and autonomous AI Agents**:
+
+- **For Humans**: Zero-build single-file Web UI powered by **hybrid retrieval (SQLite FTS5 + CJK bigrams + semantic embeddings)** for fast, noise-free hardening playbooks, compliance pass criteria, and sanitized tactic cards with one-click command copy.
+- **For AI Agents**: **Dual-mode output** — a lightweight HTTP REST API (ready for your own MCP server or agent workflows) alongside an **Agentic-Search-native Markdown tree (`data/cards/<domain>/<phase>/*.md` + `INDEX.md`)** so Claude Code, Codex, Cursor, and custom agents can retrieve compact, pre-redacted cards directly via `rg` / `glob` / `Read` without context rot.
+- **Bring Your Own Key (BYOK) Distillation**: Clone the repo, plug in your own LLM and Embedding API keys, and run `sync` to **locally redact sensitive data, fold noisy scanner logs, distill Markdown notes into Agent-Ready atomic cards, and build indexes** for your AI Agents (a `$0` offline heuristic mode is also included).
+- **Open Knowledge, Private Isolation**: Community notes live under `kb/Public/{redteam,blueteam,compliance}/` via PRs; personal notes in `kb/Private/` remain gitignored and isolated locally.
+
+---
+
+### 中文简介
+
+**AskCyber** 是一个轻量、开源的三域安全知识库与蒸馏引擎，核心定位覆盖 **蓝队基线加固与检测（BlueTeam）**、**安全合规条款与审计证据（Compliance）**，以及 **红队个人实战知识库（RedTeam）**，同时面向 **人类查阅** 与 **AI Agent 检索** 设计：
+
+- **给安全工程师查阅**：内置零构建单文件 Web UI，通过 **SQLite FTS5（含符号保留与中文 Bigram）+ 语义向量混合检索**，毫秒级定位脱敏去噪后的加固模板、合规标准与红队战术卡，命令一键复制。
+- **给 AI Agent 检索**：提供 **双模输出**——既可通过轻量 HTTP REST API 接入自有 MCP 或工作流，也会同步编译 **Agentic-Search 原生目录树（`data/cards/<domain>/<phase>/*.md` + `INDEX.md`）**，让 Claude Code、Codex、Cursor 等 Agent 直接用 `rg` / `glob` / `Read` 按需精准拉取卡片，避免日志噪音污染上下文。
+- **自带 Key（BYOK）一键蒸馏**：社区使用者 `git clone` 仓库、填入自己的 LLM 与 Embedding API Key，执行 `sync` 即可在本地完成 **隐私脱敏 → 冗长日志折叠 → Agent-Ready 原子卡片蒸馏 → 混合索引与卡片树生成**，直接提供给自己的 AI Agent 使用（未配置 Key 时也支持 `$0` 离线启发式体验）。
+- **开源共建，私密隔离**：公开知识统一沉淀在 `kb/Public/{redteam,blueteam,compliance}/` 接受社区 PR，个人私密笔记放在 `kb/Private/`（默认 `.gitignore` 忽略），天然隔离。
+
+---
 
 ## Repo layout
 
