@@ -3,7 +3,7 @@ import { Database } from "bun:sqlite";
 import * as sqliteVec from "sqlite-vec";
 import { existsSync, renameSync, rmSync } from "node:fs";
 import type { Config, ProcessedDoc } from "./clean.ts";
-import { scanVault } from "./clean.ts";
+import { scanVault, slugify } from "./clean.ts";
 import { CardSchema, distillDoc, saveDistilled, removeDistilled, type Card, type DistillMode } from "./distill.ts";
 
 export type Embedder = (texts: string[]) => Promise<number[][]>;
@@ -12,14 +12,20 @@ export function makeApiEmbedder(config: Config): Embedder {
   const key = process.env.SECKB_EMBED_API_KEY;
   if (!key) throw new Error("SECKB_EMBED_API_KEY not set");
   return async (texts) => {
-    const res = await fetch(config.embedding.baseUrl.replace(/\/$/, "") + "/embeddings", {
-      method: "POST",
-      headers: { "content-type": "application/json", authorization: `Bearer ${key}` },
-      body: JSON.stringify({ model: config.embedding.model, input: texts }),
-    });
-    if (!res.ok) throw new Error(`embed ${res.status}: ${await res.text()}`);
-    const data = (await res.json()) as any;
-    return data.data.map((d: any) => d.embedding as number[]);
+    const out: number[][] = [];
+    for (let i = 0; i < texts.length; i += 16) { // chunk: bge-m3 rejects oversized batches
+      const batch = texts.slice(i, i + 16);
+      const res = await fetch(config.embedding.baseUrl.replace(/\/$/, "") + "/embeddings", {
+        method: "POST",
+        headers: { "content-type": "application/json", authorization: `Bearer ${key}` },
+        body: JSON.stringify({ model: config.embedding.model, input: batch }),
+      });
+      if (!res.ok) throw new Error(`embed ${res.status}: ${await res.text()}`);
+      const data = (await res.json()) as any;
+      const sorted = (data.data as any[]).slice().sort((a, b) => a.index - b.index);
+      for (const d of sorted) out.push(d.embedding as number[]);
+    }
+    return out;
   };
 }
 
@@ -35,7 +41,8 @@ export function makeLocalEmbedder(dim: number): Embedder {
         for (let i = 0; i < tok.length; i++) { h ^= tok.charCodeAt(i); h = Math.imul(h, 16777619); }
         v[(h >>> 0) % dim] += 1;
       }
-      return v;
+      const norm = Math.sqrt(v.reduce((s, x) => s + x * x, 0)); // L2-normalize for consistent cosine distance
+      return norm > 0 ? v.map((x) => x / norm) : v;
     });
 }
 
@@ -100,8 +107,9 @@ function upsertDoc(db: Database, doc: ProcessedDoc, cards: Card[], vecs: Float32
       [doc.relPath, doc.sha256, doc.visibility, doc.status, doc.score, doc.brokenMedia, Date.now()]);
     cards.forEach((c, i) => {
       const st = searchText(c);
+      const { rawExcerpt, ...slim } = c; // keep the excerpt only in the raw_excerpt column, never in body_json
       db.run("INSERT INTO cards (id,doc_path,visibility,phase,title,summary,body_json,raw_excerpt,search_text,score) VALUES (?,?,?,?,?,?,?,?,?,?)",
-        [c.id, doc.relPath, c.visibility, c.phase, c.title, c.summary, JSON.stringify(c), c.rawExcerpt, st, c.score]);
+        [c.id, doc.relPath, c.visibility, c.phase, c.title, c.summary, JSON.stringify(slim), rawExcerpt, st, c.score]);
       db.run("INSERT INTO cards_fts (id,title,summary,search_text) VALUES (?,?,?,?)", [c.id, c.title, c.summary, st]);
       db.run("INSERT INTO cards_vec (id,embedding) VALUES (?,?)", [c.id, vecs[i]]);
     });
@@ -149,16 +157,12 @@ export async function syncVault(
 
   for (const row of db.query("SELECT path FROM docs").all() as { path: string }[]) {
     if (!seen.has(row.path)) {
-      removeDistilled(config.dataDir, slugOf(row.path));
+      removeDistilled(config.dataDir, slugify(row.path));
       deleteDoc(db, row.path);
       res.deleted++;
     }
   }
   return res;
-}
-
-function slugOf(relPath: string): string {
-  return relPath.replace(/\.md$/i, "").toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 80) || "doc";
 }
 
 // Sanitize a free-text query into a safe FTS5 OR-of-quoted-tokens expression.
@@ -209,11 +213,15 @@ export function search(db: Database, query: string, queryVec: Float32Array | nul
     .map((x) => x.hit);
 }
 
-export function getCard(db: Database, id: string, omitRaw: boolean): any {
-  const row = db.query("SELECT body_json, raw_excerpt FROM cards WHERE id = ?").get(id) as { body_json: string; raw_excerpt: string } | null;
+// readonly enforces public-only + active via the docs join, and strips rawExcerpt.
+export function getCard(db: Database, id: string, readonly: boolean): any {
+  const row = db.query(
+    "SELECT c.body_json, c.raw_excerpt FROM cards c JOIN docs d ON d.path = c.doc_path " +
+    "WHERE c.id = ? AND d.status = 'active'" + (readonly ? " AND c.visibility = 'public'" : "")
+  ).get(id) as { body_json: string; raw_excerpt: string } | null;
   if (!row) return null;
   const card = JSON.parse(row.body_json);
-  card.rawExcerpt = omitRaw ? "" : row.raw_excerpt;
+  card.rawExcerpt = readonly ? "" : row.raw_excerpt;
   return card;
 }
 

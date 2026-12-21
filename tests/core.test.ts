@@ -3,7 +3,7 @@ import { test, expect, beforeAll, afterAll } from "bun:test";
 import { mkdtempSync, mkdirSync, writeFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { cleanMarkdown, redact, processDoc, scanVault, type Config } from "../src/clean.ts";
+import { cleanMarkdown, redact, processDoc, scanVault, slugify, normalizeTag, type Config } from "../src/clean.ts";
 import { openDb, syncVault, search, deleteDoc, exportPublicDb, stats, ftsQuery, getCard, type Embedder } from "../src/db.ts";
 import { computeMetrics } from "../src/eval.ts";
 import { startServer } from "../src/server.ts";
@@ -194,6 +194,7 @@ test("public export: only active+public, raw stripped, personal absent", async (
   expect((pub.query("SELECT COUNT(*) n FROM docs WHERE visibility != 'public'").get() as any).n).toBe(0);
   expect((pub.query("SELECT COUNT(*) n FROM docs WHERE status != 'active'").get() as any).n).toBe(0);
   expect((pub.query("SELECT COUNT(*) n FROM cards WHERE raw_excerpt != ''").get() as any).n).toBe(0);
+  expect((pub.query("SELECT COUNT(*) n FROM cards WHERE body_json LIKE '%rawExcerpt%'").get() as any).n).toBe(0); // fix 4
   expect((pub.query("SELECT COUNT(*) n FROM cards WHERE doc_path LIKE '%Peppo%'").get() as any).n).toBe(0);
   expect((pub.query("SELECT COUNT(*) n FROM cards WHERE doc_path LIKE '%Apex%'").get() as any).n).toBeGreaterThan(0);
   const hit = search(pub, "filemanager 9.13.4 traversal", new Float32Array((await stub(["x"]))[0]), { onlyPublic: true });
@@ -214,4 +215,72 @@ test("computeMetrics: recall + MRR math", () => {
   expect(m.recall5).toBe(0.75);
   expect(m.mrr).toBe(+((1 + 0.5 + 0.25) / 4).toFixed(3));
   expect(m.failed.length).toBe(2); // Clue (rank>3) + Gone (miss)
+});
+
+// ---- 11. fix 1: version numbers are not redacted as IPs ----
+test("redact preserves software version numbers (10.1.48), redacts true IPs", () => {
+  const out = redact("MySQL 5.5.5-10.1.48-MariaDB on host 192.168.1.50 open port 10.0");
+  expect(out).toContain("10.1.48");  // version kept
+  expect(out).toContain("5.5.5");
+  expect(out).toContain("10.0");     // 2-octet is not an RFC1918 /8 address
+  expect(out).toContain("<TARGET_IP>");
+  expect(out).not.toContain("192.168.1.50");
+});
+
+// ---- 12. fix 2: nested tag-prefix normalization ----
+test("tagAliases normalize nested prefixes and exact matches", () => {
+  const aliases = { linux_priv_escaltion: "privesc/linux", postgre: "service/postgresql" };
+  expect(normalizeTag("linux_priv_escaltion/docker", aliases)).toBe("privesc/linux/docker");
+  expect(normalizeTag("linux_priv_escaltion/rbash", aliases)).toBe("privesc/linux/rbash");
+  expect(normalizeTag("postgre", aliases)).toBe("service/postgresql"); // exact
+  expect(normalizeTag("unrelated/tag", aliases)).toBe("unrelated/tag"); // untouched
+  const { tags } = cleanMarkdown("#linux_priv_escaltion/docker here", aliases);
+  expect(tags).toContain("privesc/linux/docker");
+});
+
+// ---- 13. fix 3: non-ASCII / long filenames yield distinct slugs + card ids ----
+test("slugify disambiguates Chinese filenames; card ids stay distinct", async () => {
+  const s1 = slugify("内网渗透.md");
+  const s2 = slugify("Web安全.md");
+  expect(s1).not.toBe(s2);
+  expect(s1).not.toBe("doc");
+  expect(s2).not.toBe("doc");
+
+  const vdir = mkdtempSync(join(tmpdir(), "seckb-cn-"));
+  writeFileSync(join(vdir, "内网渗透.md"), "# 内网渗透\nPivot via chisel and proxychains to reach the internal subnet host.\n```\nchisel client 1.1.1.1:8080 R:1080:socks\n```");
+  writeFileSync(join(vdir, "Web安全.md"), "# Web安全\nSQL injection union select to dump the users table and crack hashes offline.\n```\nsqlmap -u http://x --dump\n```");
+  const cfg: Config = { ...config, vaultDir: vdir, dataDir: join(vdir, "data") };
+  mkdirSync(cfg.dataDir, { recursive: true });
+  const db = openDb(":memory:", cfg);
+  await syncVault(db, cfg, { embedder: stub, mode: "heuristic" });
+  const slugs = (db.query("SELECT DISTINCT substr(id, 1, instr(id,'#')-1) s FROM cards").all() as { s: string }[]).map((r) => r.s);
+  expect(new Set(slugs).size).toBe(slugs.length); // all card-id slug prefixes unique
+  expect(slugs.length).toBeGreaterThanOrEqual(2);
+  db.close();
+  rmSync(vdir, { recursive: true, force: true });
+});
+
+// ---- 15. fix 6: malformed JSON on /api/search -> 400 ----
+test("malformed JSON body returns 400 (not 500)", async () => {
+  const srv = startServer({ config, embedder: stub, readonly: false, dbPath: ":memory:", port: 0 });
+  const r = await fetch(`http://127.0.0.1:${srv.port}/api/search`, {
+    method: "POST", headers: { "content-type": "application/json" }, body: "{ not valid json",
+  });
+  expect(r.status).toBe(400);
+  srv.stop(true);
+});
+
+// ---- 16. fix 6: READONLY cannot fetch personal/draft cards by id ----
+test("GET /api/cards/:id returns 404 for personal cards in readonly mode", async () => {
+  const db = openDb(config.dataDir + "/kb16.sqlite", config);
+  await syncVault(db, config, { embedder: stub, mode: "heuristic" });
+  const personalId = (db.query("SELECT c.id FROM cards c JOIN docs d ON d.path = c.doc_path WHERE d.visibility = 'personal' LIMIT 1").get() as { id: string }).id;
+  const publicId = (db.query("SELECT c.id FROM cards c JOIN docs d ON d.path = c.doc_path WHERE d.visibility = 'public' LIMIT 1").get() as { id: string }).id;
+  db.close();
+
+  const srv = startServer({ config, embedder: stub, readonly: true, dbPath: config.dataDir + "/kb16.sqlite", port: 0 });
+  const get = async (id: string) => (await fetch(`http://127.0.0.1:${srv.port}/api/cards/${encodeURIComponent(id)}`)).status;
+  expect(await get(personalId)).toBe(404); // personal never leaks by id
+  expect(await get(publicId)).toBe(200);   // public still reachable
+  srv.stop(true);
 });

@@ -43,13 +43,15 @@ export function sha256(text: string): string {
   return new CryptoHasher("sha256").update(text).digest("hex");
 }
 
+// Append a short relPath hash so non-ASCII / long filenames never collide on "doc".
 export function slugify(relPath: string): string {
-  return relPath
+  const base = relPath
     .replace(/\.md$/i, "")
     .toLowerCase()
     .replace(/[^a-z0-9]+/g, "-")
     .replace(/^-+|-+$/g, "")
-    .slice(0, 80) || "doc";
+    .slice(0, 72) || "doc";
+  return `${base}-${sha256(relPath).slice(0, 6)}`;
 }
 
 const FRONT_KEYS = /^(seckb_ignore|seckb_kind|seckb_visibility)\s*:\s*(.+?)\s*$/;
@@ -64,6 +66,15 @@ function parseFrontmatter(text: string): { body: string; fm: Record<string, stri
     if (m) fm[m[1]] = m[2].replace(/^["']|["']$/g, "").toLowerCase();
   }
   return { body: text.slice(end + 4).replace(/^\r?\n/, ""), fm };
+}
+
+// Normalize a tag via aliases: exact match first, then nested-prefix (alias + "/...").
+export function normalizeTag(t: string, aliases: Record<string, string>): string {
+  if (aliases[t]) return aliases[t];
+  for (const [k, v] of Object.entries(aliases)) {
+    if (t.startsWith(k + "/")) return v + t.slice(k.length);
+  }
+  return t;
 }
 
 const ANSI = /\x1b\[[0-9;]*m/g;
@@ -116,8 +127,7 @@ export function cleanMarkdown(body: string, aliases: Record<string, string>) {
     l = l.replace(/\[\[([^\]|]+)\|([^\]]+)\]\]/g, "$2");
     l = l.replace(/\[\[([^\]]+)\]\]/g, "$1");
     for (const m of l.matchAll(/(?:^|\s)#([A-Za-z\u4e00-\u9fff][\w/\u4e00-\u9fff-]*)/g)) {
-      const t = m[1];
-      tags.add(aliases[t] ?? t);
+      tags.add(normalizeTag(m[1], aliases));
     }
     out.push(l);
   }
@@ -128,7 +138,8 @@ export function cleanMarkdown(body: string, aliases: Record<string, string>) {
 // Pre-egress privacy redaction.
 export function redact(text: string): string {
   const lines = text.split("\n");
-  const ip = /\b(?:192\.168|10|172\.(?:1[6-9]|2\d|3[01]))(?:\.\d{1,3}){1,3}\b/g;
+  // Exact 4-octet RFC1918 only — must not touch version strings like 10.1.48 in `MariaDB 10.1.48`.
+  const ip = /\b(?:192\.168\.\d{1,3}\.\d{1,3}|10\.\d{1,3}\.\d{1,3}\.\d{1,3}|172\.(?:1[6-9]|2\d|3[01])\.\d{1,3}\.\d{1,3})\b/g;
   const attackerCue = /\/dev\/tcp|(?:^|\s)nc\s|socat|LHOST|bash\s+-i|reverse shell|rlwrap/i;
   const red = lines.map((line) => {
     const role = attackerCue.test(line) ? "<ATTACKER_IP>" : "<TARGET_IP>";

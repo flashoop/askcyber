@@ -56,7 +56,7 @@ PHASES.forEach(p=>{
   pills.appendChild(b);
 });
 
-const esc = (s)=>String(s).replace(/[&<>]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;'}[c]));
+const esc = (s)=>String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 
 async function run(){
   const query = $("#q").value.trim();
@@ -71,7 +71,7 @@ async function run(){
 
 function card(c){
   const cmds = (c.commands||[]).map(x=>`<pre><button onclick="navigator.clipboard.writeText(this.nextSibling.textContent);this.textContent='✓'">copy</button><code>${esc(x)}</code></pre>`).join("");
-  const meta = [`<span class="ph">${c.phase}</span>`, c.ports.length?`:${c.ports.join(",")}`:"", c.services.join(" "), esc(c.docPath)].filter(Boolean).join(" · ");
+  const meta = [`<span class="ph">${esc(c.phase)}</span>`, c.ports.length?`:${c.ports.join(",")}`:"", esc((c.services||[]).join(" ")), esc(c.docPath)].filter(Boolean).join(" · ");
   return `<div class="card" data-id="${esc(c.id)}">
     <h3 onclick="expand(this)">${esc(c.title)}</h3>
     <div class="meta">${meta} · score ${c.score}</div>
@@ -87,7 +87,7 @@ async function expand(h){
   if(det.style.display==="block"){ det.style.display="none"; return; }
   det.style.display="block"; det.textContent="loading…";
   const c = await (await fetch("/api/cards/"+encodeURIComponent(el.dataset.id))).json();
-  det.innerHTML = `<div class="meta">tags: ${(c.tags||[]).join(", ")||"—"}</div>`+
+  det.innerHTML = `<div class="meta">tags: ${esc((c.tags||[]).join(", "))||"—"}</div>`+
     (c.rawExcerpt?`<pre><button onclick="navigator.clipboard.writeText(this.nextSibling.textContent);this.textContent='✓'">copy</button><code>${esc(c.rawExcerpt)}</code></pre>`:"<div class='meta'>raw excerpt hidden</div>");
 }
 

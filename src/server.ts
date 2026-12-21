@@ -55,6 +55,12 @@ export function startServer(opts: ServerOpts = {}) {
   const hits = new Map<string, number[]>();
   const allow = (ip: string): boolean => {
     const now = Date.now();
+    if (hits.size > 5000) { // bound memory on a public VPS: drop IPs with no live hits
+      for (const [k, ts] of hits) {
+        const live = ts.filter((t) => now - t < 60_000);
+        if (live.length) hits.set(k, live); else hits.delete(k);
+      }
+    }
     const arr = (hits.get(ip) ?? []).filter((t) => now - t < 60_000);
     if (arr.length >= 20) { hits.set(ip, arr); return false; }
     arr.push(now); hits.set(ip, arr);
@@ -72,7 +78,9 @@ export function startServer(opts: ServerOpts = {}) {
     if (readonly && !allow(ip)) return c.json({ error: "rate limit" }, 429);
     const raw = await c.req.text();
     if (raw.length > 4096) return c.json({ error: "body too large" }, 413);
-    const parsed = SearchBody.safeParse(JSON.parse(raw || "{}"));
+    let json: unknown;
+    try { json = JSON.parse(raw || "{}"); } catch { return c.json({ error: "malformed JSON" }, 400); }
+    const parsed = SearchBody.safeParse(json);
     if (!parsed.success) return c.json({ error: "invalid", detail: parsed.error.issues }, 400);
     const { query, phase, topK } = parsed.data;
     const vec = await embedQuery(query);
