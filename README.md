@@ -107,7 +107,7 @@ an `INDEX.md` is never wiped, which protects you if the path is misconfigured.
 - **db**: one SQLite file: `docs` + `cards` (both with a `domain` column, auto-migrated on open) + FTS5
   (`tokenchars '-._/:'`, CJK bigrams) + `vec0` cosine. Incremental sync keyed on sha256 + visibility + domain;
   deletes cascade through the virtual tables. Search = BM25 ⊕ vector KNN fused with RRF (`k=60`), filterable by domain/phase.
-- **server**: 4 routes (`/`, `/api/stats`, `/api/search`, `/api/cards/:id`). The UI has domain pills
+- **server**: 5 routes (`/`, `/logo.png`, `/api/stats`, `/api/search`, `/api/cards/:id`). The light-theme AskCyber UI has domain pills
   (All/redteam/blueteam/compliance), per-domain phase pills and a domain badge on each card. With `READONLY=1` it serves
   `public-kb.sqlite` (public+active only, `rawExcerpt` stripped), hot-reloads on the published file's new inode
   within ~5s, rate-limits search to 20 req/min/IP, and caches query embeddings.

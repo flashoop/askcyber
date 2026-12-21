@@ -171,6 +171,21 @@ test("query embed cache: identical queries embed once", async () => {
   srv.stop(true);
 });
 
+// ---- 7b. UI + logo are served ----
+test("GET / serves the AskCyber UI and GET /logo.png the logo", async () => {
+  const srv = startServer({ config, embedder: stub, readonly: false, dbPath: ":memory:", port: 0 });
+  const ui = await fetch(`http://127.0.0.1:${srv.port}/`);
+  expect(ui.status).toBe(200);
+  const html = await ui.text();
+  expect(html).toContain("AskCyber is an ultra-minimal, open-source 3-domain security knowledge base");
+  expect(html).toContain('src="/logo.png"');
+  const logo = await fetch(`http://127.0.0.1:${srv.port}/logo.png`);
+  expect(logo.status).toBe(200);
+  expect(logo.headers.get("content-type")).toContain("image/png");
+  expect(new Uint8Array(await logo.arrayBuffer()).slice(1, 4)).toEqual(new Uint8Array([0x50, 0x4e, 0x47])); // "PNG"
+  srv.stop(true);
+});
+
 // ---- 8. READONLY rate limit ----
 test("READONLY rate limit: 21st request in a window gets 429", async () => {
   const rlPath = join(config.dataDir, "rl.sqlite");
