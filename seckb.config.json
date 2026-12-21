@@ -14,7 +14,8 @@
     "model": "deepseek-v4.1-flash"
   },
   "publish": {
-    "publicDbPath": "./data/public-kb.sqlite"
+    "publicDbPath": "./data/public-kb.sqlite",
+    "publicCardsDir": "./data/public-cards"
   },
   "tagAliases": {
     "linux_priv_escaltion": "privesc/linux",

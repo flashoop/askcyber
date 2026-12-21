@@ -1,7 +1,7 @@
 // db.ts — bun:sqlite + FTS5 + sqlite-vec: schema, embed, incremental sync, hybrid search, export.
 import { Database } from "bun:sqlite";
 import * as sqliteVec from "sqlite-vec";
-import { existsSync, renameSync, rmSync } from "node:fs";
+import { existsSync, renameSync, rmSync, mkdirSync, writeFileSync, readdirSync } from "node:fs";
 import type { Config, Domain, ProcessedDoc } from "./clean.ts";
 import { scanVault, slugify } from "./clean.ts";
 import { CardSchema, distillDoc, saveDistilled, removeDistilled, type Card, type DistillMode } from "./distill.ts";
@@ -179,7 +179,52 @@ export async function syncVault(
       res.deleted++;
     }
   }
+  writeCardsTree(db, config.dataDir + "/cards", false);
   return res;
+}
+
+// Agentic Search: mirror active cards as plain Markdown (<outDir>/<domain>/<phase>/<title-slug>-<hash6>.md + INDEX.md)
+// so an agent can rg/glob/Read them. Rebuilt from scratch every time, so deleted docs leave no orphan files.
+export function writeCardsTree(db: Database, outDir: string, onlyPublic: boolean): number {
+  if (existsSync(outDir) && readdirSync(outDir).length && !existsSync(outDir + "/INDEX.md")) throw new Error(`refusing to wipe ${outDir}: not a cards tree`);
+  rmSync(outDir, { recursive: true, force: true });
+  const rows = db.query(
+    "SELECT c.id, c.domain, c.body_json FROM cards c JOIN docs d ON d.path = c.doc_path WHERE d.status = 'active'" +
+    (onlyPublic ? " AND c.visibility = 'public'" : "") + " ORDER BY c.domain, c.phase, c.id"
+  ).all() as { id: string; domain: Domain; body_json: string }[];
+  const cell = (s: string) => s.replace(/\|/g, "\\|").replace(/\n/g, " ");
+  const index: string[] = [];
+  for (const r of rows) {
+    const c = JSON.parse(r.body_json) as Card; // body_json never holds rawExcerpt
+    const rel = `${r.domain}/${c.phase}/${slugify(c.title, c.id)}.md`;
+    mkdirSync(`${outDir}/${r.domain}/${c.phase}`, { recursive: true });
+    writeFileSync(`${outDir}/${rel}`, `---
+id: ${JSON.stringify(c.id)}
+domain: ${r.domain}
+phase: ${c.phase}
+visibility: ${c.visibility}
+source: ${JSON.stringify(c.docPath)}
+score: ${c.score}
+ports: ${JSON.stringify(c.ports)}
+services: ${JSON.stringify(c.services)}
+tags: ${JSON.stringify(c.tags)}
+---
+# ${c.title}
+
+${c.summary}
+${c.triggers.length ? `\n## Triggers\n${c.triggers.map((t) => `- ${t}`).join("\n")}\n` : ""}${c.commands.length ? `\n## Commands\n\`\`\`bash\n${c.commands.join("\n")}\n\`\`\`\n` : ""}`);
+    index.push(`| ${r.domain} | ${c.phase} | [${cell(c.title)}](${rel}) | ${cell(c.docPath)} |`);
+  }
+  mkdirSync(outDir, { recursive: true });
+  writeFileSync(`${outDir}/INDEX.md`, `# SecKB cards (${rows.length})
+> Agents: \`rg -il "<keyword>" .\` or glob \`<domain>/<phase>/*.md\` (domains: redteam, blueteam, compliance), then Read the card.
+> Each card has YAML frontmatter (domain, phase, ports, services, tags) + summary, triggers and commands; paths below are relative to this file.
+
+| domain | phase | card | source |
+| --- | --- | --- | --- |
+${index.join("\n")}
+`);
+  return rows.length;
 }
 
 // Sanitize a free-text query into a safe FTS5 OR-of-quoted-tokens expression.

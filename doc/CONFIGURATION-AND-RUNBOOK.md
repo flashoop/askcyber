@@ -46,7 +46,8 @@ bun run typecheck     # TypeScript 类型检查
     "model": "deepseek-v4.1-flash"
   },
   "publish": {
-    "publicDbPath": "./data/public-kb.sqlite"
+    "publicDbPath": "./data/public-kb.sqlite",
+    "publicCardsDir": "./data/public-cards"
   },
   "tagAliases": {
     "linux_priv_escaltion": "privesc/linux",
@@ -86,6 +87,7 @@ bun run typecheck     # TypeScript 类型检查
 | `embedding` | OpenAI 兼容的向量接口配置，默认 `BAAI/bge-m3`（1024 维，中英混排表现优秀，未来可无痛切至本地 Ollama `bge-m3`）。 |
 | `llm` | OpenAI 兼容的大模型接口配置，用于将杂乱 Writeup 蒸馏为结构化战术卡 JSON。 |
 | `publish.publicDbPath` | `publish` 命令原子导出的公网只读库路径（默认 `./data/public-kb.sqlite`）。 |
+| `publish.publicCardsDir` | `publish` 命令重建的公开卡片 Markdown 树（默认 `./data/public-cards`），供 Agentic Search 使用，见下方 Step 6。 |
 | `tagAliases` | Obsidian 标签拼写纠错与同义归一化映射表。 |
 
 ### 单篇笔记 Frontmatter 精细控制（可选）
@@ -192,6 +194,21 @@ bun run src/cli.ts serve
   curl -s "http://127.0.0.1:4200/api/cards/<card_id>" | jq
   ```
 
+### Step 6 · Agentic Search：卡片 Markdown 树（`cards/INDEX.md`）
+除 HTTP API 外，SecKB 还会把每张 active 卡片镜像为独立的 Markdown 文件，编码 Agent 无需服务和向量，直接用 `rg` / glob / Read 检索：
+```text
+./data/cards/          每次 sync 结束时重建（全部 active 卡片，含 personal，仅本机）
+./data/public-cards/   每次 publish 时重建（仅 public 卡片，kb/Private 永不出现）
+  INDEX.md             2 行 Agent 使用提示 + 每卡一行表格：domain | phase | [标题](路径) | 来源
+  <domain>/<phase>/<标题-slug>-<hash6>.md   YAML Frontmatter（id、domain、phase、source、ports、services、tags）+ 摘要、触发特征、命令；不含 rawExcerpt
+```
+```bash
+rg -il "sshd" data/public-cards/blueteam
+ls data/public-cards/compliance/audit_evidence/
+```
+- 每次重建都会先删除旧目录，已删除或移动的笔记不会残留孤儿卡片；
+- 安全保护：若目标目录非空且不含 `INDEX.md`（即不是卡片树），程序会拒绝清空并报错，防止 `publicCardsDir` 配错时误删文件。
+
 ---
 
 ## 五、日常修改笔记后的增量更新
@@ -226,7 +243,7 @@ cd ~/askcyber
 bun run src/cli.ts sync
 bun run src/cli.ts publish
 ```
-执行后会在 `./data/public-kb.sqlite` 原子生成公网库（仅含 `status='active' AND visibility='public'`，保留 `domain`，且 `raw_excerpt` 已清空；`kb/Private/` 下的文档不会出现）。`publish` 输出会附带各域卡片数，例如 `{"redteam":0,"blueteam":4,"compliance":4}`。
+执行后会在 `./data/public-kb.sqlite` 原子生成公网库（仅含 `status='active' AND visibility='public'`，保留 `domain`，且 `raw_excerpt` 已清空；`kb/Private/` 下的文档不会出现）。`publish` 输出会附带各域卡片数，例如 `{"redteam":0,"blueteam":4,"compliance":4}`，并同时重建 `./data/public-cards/`（公开卡片 Markdown 树 + `INDEX.md`）。
 
 ### 6.2 配置 `systemd` 常驻公网只读服务
 创建 `/etc/systemd/system/seckb-public.service`：

@@ -1,10 +1,10 @@
 // core.test.ts — single focused, $0-offline suite (stub embedder + heuristic + :memory:/tmp sqlite).
 import { test, expect, beforeAll, afterAll } from "bun:test";
-import { mkdtempSync, mkdirSync, writeFileSync, rmSync } from "node:fs";
+import { mkdtempSync, mkdirSync, writeFileSync, rmSync, readFileSync, existsSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { cleanMarkdown, redact, processDoc, scanVault, slugify, normalizeTag, type Config } from "../src/clean.ts";
-import { openDb, syncVault, search, deleteDoc, exportPublicDb, stats, ftsQuery, getCard, expandCjkBigrams, type Embedder } from "../src/db.ts";
+import { openDb, syncVault, search, deleteDoc, exportPublicDb, stats, ftsQuery, getCard, expandCjkBigrams, writeCardsTree, type Embedder } from "../src/db.ts";
 import { computeMetrics } from "../src/eval.ts";
 import { distillDoc } from "../src/distill.ts";
 import { startServer } from "../src/server.ts";
@@ -61,7 +61,7 @@ beforeAll(() => {
     ignoreDirs: [".obsidian", ".trash", ".git", "Templates", "Attachments", "Daily"],
     embedding: { baseUrl: "x", model: "x", dimensions: 1024 },
     llm: { baseUrl: "x", model: "x" },
-    publish: { publicDbPath: join(root, "data", "public-kb.sqlite") }, tagAliases: { postgre: "service/postgresql" },
+    publish: { publicDbPath: join(root, "data", "public-kb.sqlite"), publicCardsDir: join(root, "data", "public-cards") }, tagAliases: { postgre: "service/postgresql" },
   };
   mkdirSync(config.dataDir, { recursive: true });
   writeVault(config.vaultDir);
@@ -377,7 +377,7 @@ function writeDomainVault(dir: string) {
 
 function domainConfig(tag: string): Config {
   const root = mkdtempSync(join(tmpdir(), `seckb-${tag}-`));
-  const cfg: Config = { ...config, vaultDir: join(root, "kb"), dataDir: join(root, "data"), publish: { publicDbPath: join(root, "data", "public-kb.sqlite") } };
+  const cfg: Config = { ...config, vaultDir: join(root, "kb"), dataDir: join(root, "data"), publish: { publicDbPath: join(root, "data", "public-kb.sqlite"), publicCardsDir: join(root, "data", "public-cards") } };
   mkdirSync(cfg.dataDir, { recursive: true });
   writeDomainVault(cfg.vaultDir);
   return cfg;
@@ -537,4 +537,52 @@ test("LLM distill: domain prompt + agent-ready rules; redact() runs over model o
     if (prevKey === undefined) delete process.env.SECKB_LLM_API_KEY; else process.env.SECKB_LLM_API_KEY = prevKey;
     mock.stop(true);
   }
+});
+
+test("writeCardsTree: <domain>/<phase>/*.md + INDEX.md, public-only isolation, orphan cleanup, wipe guard", async () => {
+  const cfg = domainConfig("tree");
+  const db = openDb(":memory:", cfg);
+  await syncVault(db, cfg, { embedder: stub, mode: "heuristic" }); // also rebuilds <dataDir>/cards (local, all active)
+  const files = (dir: string) => [...new Bun.Glob("**/*.md").scanSync({ cwd: dir })].filter((f) => f !== "INDEX.md");
+  const local = join(cfg.dataDir, "cards");
+  expect(files(local).length).toBe(stats(db, false).cards);
+  expect(files(local).some((f) => readFileSync(join(local, f), "utf8").includes('source: "Private/'))).toBe(true);
+
+  const pub = cfg.publish.publicCardsDir;
+  const n = writeCardsTree(db, pub, true);
+  const pubFiles = files(pub);
+  expect(pubFiles.length).toBe(n);
+  expect(n).toBe((db.query("SELECT COUNT(*) n FROM cards WHERE visibility = 'public'").get() as any).n);
+  for (const f of pubFiles) {
+    expect(f).toMatch(/^(redteam|blueteam|compliance)\/[a-z_]+\/[a-z0-9-]+-[0-9a-f]{6}\.md$/);
+    const text = readFileSync(join(pub, f), "utf8");
+    const [, dom, phase] = f.match(/^(\w+)\/(\w+)\//)!;
+    expect(text).toContain(`domain: ${dom}\nphase: ${phase}\nvisibility: public`);
+    expect(text).not.toContain("Private/");
+    expect(text).not.toContain("rawExcerpt");
+    expect(text.split("\n").length).toBeLessThanOrEqual(40);
+  }
+  expect(pubFiles.some((f) => f.startsWith("blueteam/"))).toBe(true);
+  const index = readFileSync(join(pub, "INDEX.md"), "utf8");
+  expect(index).toContain("rg -il");
+  expect(index.split("\n").filter((l) => /^\| (redteam|blueteam|compliance) \|/.test(l)).length).toBe(n);
+  for (const f of pubFiles) expect(index).toContain(`](${f})`);
+
+  // orphan cleanup: a deleted note's card files vanish from both trees on the next rebuild
+  rmSync(join(cfg.vaultDir, "Public/blueteam/ssh hardening.md"));
+  await syncVault(db, cfg, { embedder: stub, mode: "heuristic" });
+  writeCardsTree(db, pub, true);
+  for (const dir of [local, pub]) {
+    expect(files(dir).some((f) => readFileSync(join(dir, f), "utf8").includes("ssh hardening.md"))).toBe(false);
+    expect(readFileSync(join(dir, "INDEX.md"), "utf8")).not.toContain("ssh hardening.md");
+  }
+
+  // wipe guard: never rm -rf a non-empty directory that is not a cards tree
+  const foreign = join(cfg.dataDir, "notes");
+  mkdirSync(foreign, { recursive: true });
+  writeFileSync(join(foreign, "keep.md"), "mine");
+  expect(() => writeCardsTree(db, foreign, true)).toThrow(/refusing to wipe/);
+  expect(existsSync(join(foreign, "keep.md"))).toBe(true);
+  db.close();
+  rmSync(join(cfg.vaultDir, ".."), { recursive: true, force: true });
 });

@@ -34,16 +34,17 @@ export SECKB_EMBED_API_KEY=...   # SiliconFlow (BAAI/bge-m3). Unset -> offline l
 export SECKB_LLM_API_KEY=...     # OpenCode Go key (Anthropic Messages route). Unset or `sync --heuristic` -> heuristic distiller ($0)
 ```
 
-`seckb.config.json` ships with `"vaultDir": "./kb"` and `"publicSubdirs": ["Public"]`. Secrets are read from env only, never JSON.
+`seckb.config.json` ships with `"vaultDir": "./kb"`, `"publicSubdirs": ["Public"]` and
+`publish.publicCardsDir: "./data/public-cards"`. Secrets are read from env only, never JSON.
 
 ## Commands
 
 ```bash
 bun run src/cli.ts audit                    # quality gate -> ./data/quality-report.json (domain per doc)
-bun run src/cli.ts sync [--full] [--heuristic]   # clean -> redact -> distill -> embed -> ./data/kb.sqlite
+bun run src/cli.ts sync [--full] [--heuristic]   # clean -> redact -> distill -> embed -> ./data/kb.sqlite + ./data/cards/
 bun run src/cli.ts search "rbash escape no vi"   # hybrid FTS5 + vector search from the terminal
 bun run src/cli.ts serve                    # Hono API + web UI on http://127.0.0.1:4200
-bun run src/cli.ts publish                  # atomic export -> ./data/public-kb.sqlite
+bun run src/cli.ts publish                  # atomic export -> ./data/public-kb.sqlite + ./data/public-cards/
 bun run src/cli.ts eval                     # Recall@1/3/5, MRR, quality-gate + redaction checks (eval.json goldens)
 bun test && bun run typecheck               # 100% offline, $0 (also run in CI with a kb/Public secret scan)
 ```
@@ -51,6 +52,27 @@ bun test && bun run typecheck               # 100% offline, $0 (also run in CI w
 API: `POST /api/search {"query": "...", "domain": "blueteam", "phase": "detection", "topK": 5}`. `domain` and
 `phase` are optional, and every hit carries its `domain`. `GET /api/stats` includes `domains: {redteam, blueteam, compliance}`
 (active card counts).
+
+## Dual-mode search: API or Agentic Search over a `cards/` tree
+
+Besides the hybrid search API, every active card is mirrored as a plain Markdown file so a coding agent can search
+with `rg` / glob / Read and needs no server or embeddings:
+
+```text
+data/cards/            # rebuilt at the end of every `sync` (all active cards, local only)
+data/public-cards/     # rebuilt by `publish` (public cards only; kb/Private never appears)
+  INDEX.md             # 2-line agent hint + one table row per card: domain | phase | [title](path) | source
+  <domain>/<phase>/<title-slug>-<hash6>.md   # YAML frontmatter (id, domain, phase, source, ports, services, tags)
+                                             # + summary, triggers, commands. Never rawExcerpt.
+```
+
+```bash
+rg -il "sshd" data/public-cards/blueteam     # find cards
+ls data/public-cards/compliance/audit_evidence/
+```
+
+Each rebuild deletes the old tree first, so cards from deleted or moved notes never linger. A non-empty directory without
+an `INDEX.md` is never wiped, which protects you if the path is misconfigured.
 
 ## How it works
 

@@ -1,7 +1,7 @@
 // cli.ts — thin CLI: audit | sync | search | serve | publish | eval.
 import { mkdirSync, writeFileSync } from "node:fs";
 import { loadConfig, scanVault } from "./clean.ts";
-import { openDb, syncVault, search, exportPublicDb, stats, makeEmbedder } from "./db.ts";
+import { openDb, syncVault, search, exportPublicDb, stats, makeEmbedder, writeCardsTree } from "./db.ts";
 
 const [cmd, ...args] = process.argv.slice(2);
 const has = (f: string) => args.includes(f);
@@ -52,10 +52,12 @@ switch (cmd) {
   case "publish": {
     const db = openDb(dbPath, config);
     exportPublicDb(db, config.publish.publicDbPath, config.embedding.dimensions);
+    const n = writeCardsTree(db, config.publish.publicCardsDir, true);
     db.close();
     const pub = openDb(config.publish.publicDbPath, config, { readonly: true });
     const s = stats(pub, true);
     console.log(`published ${config.publish.publicDbPath} — exported ${s.docs.active} public docs / ${s.cards} cards ${JSON.stringify(s.domains)} (rawExcerpt stripped). Running READONLY=1 server hot-reloads within 5s.`);
+    console.log(`wrote ${n} public cards + INDEX.md -> ${config.publish.publicCardsDir}`);
     break;
   }
   case "eval":

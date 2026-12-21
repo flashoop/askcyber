@@ -10,7 +10,7 @@ export interface Config {
   ignoreDirs: string[];
   embedding: { baseUrl: string; model: string; dimensions: number };
   llm: { baseUrl: string; model: string };
-  publish: { publicDbPath: string };
+  publish: { publicDbPath: string; publicCardsDir: string };
   tagAliases: Record<string, string>;
 }
 
@@ -46,15 +46,15 @@ export function sha256(text: string): string {
   return new CryptoHasher("sha256").update(text).digest("hex");
 }
 
-// Append a short relPath hash so non-ASCII / long filenames never collide on "doc".
-export function slugify(relPath: string): string {
+// Append a short relPath (or key) hash so non-ASCII / long names never collide on "doc".
+export function slugify(relPath: string, key = relPath): string {
   const base = relPath
     .replace(/\.md$/i, "")
     .toLowerCase()
     .replace(/[^a-z0-9]+/g, "-")
     .replace(/^-+|-+$/g, "")
     .slice(0, 72) || "doc";
-  return `${base}-${sha256(relPath).slice(0, 6)}`;
+  return `${base}-${sha256(key).slice(0, 6)}`;
 }
 
 const FRONT_KEYS = /^(seckb_ignore|seckb_kind|seckb_visibility|seckb_domain)\s*:\s*(.+?)\s*$/;
