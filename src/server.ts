@@ -1,4 +1,4 @@
-// server.ts — Hono API (UI, logo + 3 API routes) + readonly hot-reload + per-IP rate limit + query embed cache.
+// server.ts — Hono API (UI, 2 logos + 3 API routes) + readonly hot-reload + per-IP rate limit + query embed cache.
 import { Hono } from "hono";
 import { z } from "zod";
 import { statSync } from "node:fs";
@@ -71,7 +71,7 @@ export function startServer(opts: ServerOpts = {}) {
   const app = new Hono();
 
   app.get("/", () => new Response(Bun.file(uiPath)));
-  app.get("/logo.png", () => new Response(Bun.file(new URL("./logo.png", import.meta.url).pathname), { headers: { "cache-control": "public, max-age=86400" } }));
+  for (const f of ["logo.png", "autored.png"]) app.get("/" + f, () => new Response(Bun.file(new URL("./" + f, import.meta.url).pathname), { headers: { "cache-control": "public, max-age=86400" } }));
 
   app.get("/api/stats", (c) => c.json(stats(currentDb(), readonly)));
 

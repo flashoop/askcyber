@@ -180,10 +180,18 @@ test("GET / serves the AskCyber UI and GET /logo.png the logo", async () => {
   expect(html).toContain("AskCyber is an ultra-minimal, open-source 3-domain security knowledge base");
   expect(html).toContain('src="/logo.png"');
   expect(html).toContain('href="https://github.com/flashoop/askcyber"');
+  expect(html).not.toContain("Built in ~1,100 lines");
+  expect(html).toContain('href="https://autored.ai"');
+  expect(html).toContain('src="/autored.png"');
+  expect(html).toContain("autored.ai</b> is an open-source automated red teaming platform");
   const logo = await fetch(`http://127.0.0.1:${srv.port}/logo.png`);
   expect(logo.status).toBe(200);
   expect(logo.headers.get("content-type")).toContain("image/png");
   expect(new Uint8Array(await logo.arrayBuffer()).slice(1, 4)).toEqual(new Uint8Array([0x50, 0x4e, 0x47])); // "PNG"
+  const ar = await fetch(`http://127.0.0.1:${srv.port}/autored.png`);
+  expect(ar.status).toBe(200);
+  expect(ar.headers.get("content-type")).toContain("image/png");
+  expect((await fetch(`http://127.0.0.1:${srv.port}/other.png`)).status).toBe(404); // only the two named logos are served
   srv.stop(true);
 });
 
